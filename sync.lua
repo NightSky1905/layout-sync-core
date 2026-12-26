@@ -28,6 +28,39 @@ local VISITED_FILE = "boss_hopper_visited.json"
 local VISITED_MAX_AGE = 1800
 local VISITED_MAX_ITEMS = 50
 
+-- Single-instance lock (prevents duplicate UI/loops on concurrent auto-execute or re-execute)
+local RUN_ID = HttpService:GenerateGUID(false)
+local function isCurrentRun()
+    return typeof(getgenv) ~= "function" or getgenv()._BossHopperRunId == RUN_ID
+end
+local function getOwnedGuiRoots()
+    local okHui, hui = pcall(gethui)
+    return (okHui and hui) and { hui, CoreGui } or { CoreGui }
+end
+local function destroyDuplicateGuis()
+    for _, root in ipairs(getOwnedGuiRoots()) do
+        for _, ch in ipairs(root:GetChildren()) do
+            if ch:IsA("ScreenGui") and (
+                ch.Name == "BossHopperGui"
+                or ch.Name == "BossHopperToggleGui"
+                or ch.Name == "Obsidian"
+                or ch:GetAttribute("BossHopperOwned") == true
+            ) then
+                pcall(function() ch:Destroy() end)
+            end
+        end
+    end
+end
+if typeof(getgenv) == "function" then
+    local env = getgenv()
+    env._BossHopperRunId = RUN_ID
+    if typeof(env._BossHopperCleanup) == "function" then
+        pcall(env._BossHopperCleanup)
+        env._BossHopperCleanup = nil
+    end
+end
+destroyDuplicateGuis()
+
 local function normalizeTeamName(v)
     if type(v) ~= "string" then return nil end
     local l = string.lower(v:match("^%s*(.-)%s*$"))
@@ -114,34 +147,25 @@ end
 do
     local t0 = os.clock()
     while not Workspace:FindFirstChild("Enemies") and (os.clock() - t0) < 15 do
+        if not isCurrentRun() then return end
         task.wait(0.25)
     end
 end
-
--- Clean up previous instance on re-execute
-if typeof(getgenv) == "function" and typeof(getgenv()._BossHopperCleanup) == "function" then
-    pcall(getgenv()._BossHopperCleanup)
-end
-do
-    local okHui, hui = pcall(gethui)
-    for _, root in ipairs(okHui and hui and { hui, CoreGui } or { CoreGui }) do
-        for _, name in ipairs({ "BossHopperGui", "BossHopperToggleGui", "Obsidian" }) do
-            local old = root:FindFirstChild(name)
-            if old then pcall(function() old:Destroy() end) end
-        end
-    end
-end
+if not isCurrentRun() then return end
 
 -- Load Fluent Renewed UI (MIT License)
 local Fluent
 do
     local url = "https://github.com/ActualMasterOogway/Fluent-Renewed/releases/latest/download/Fluent.luau"
     local ok, src = pcall(function() return game:HttpGetAsync(url) end)
+    if not isCurrentRun() then return end
     if not ok or type(src) ~= "string" or src == "" then
         src = game:HttpGet(url)
     end
+    if not isCurrentRun() then return end
     Fluent = loadstring(src)()
 end
+if not isCurrentRun() then return end
 
 -- ============================================================================
 -- CONSTANTS & SETTINGS
@@ -1283,6 +1307,14 @@ end
 -- FLUENT RENEWED UI (COMPACT, ENGLISH)
 -- ============================================================================
 
+if not isCurrentRun() then return end
+local preExistingGuis = {}
+for _, root in ipairs(getOwnedGuiRoots()) do
+    for _, ch in ipairs(root:GetChildren()) do
+        if ch:IsA("ScreenGui") then preExistingGuis[ch] = true end
+    end
+end
+
 local Window = Fluent:CreateWindow({
     Title = "Boss Hopper",
     SubTitle = "Blox Fruits",
@@ -1294,6 +1326,16 @@ local Window = Fluent:CreateWindow({
     Theme = Settings.Theme or "Dark",
     MinimizeKey = Enum.KeyCode.RightControl,
 })
+
+local ownedFluentGuis = {}
+for _, root in ipairs(getOwnedGuiRoots()) do
+    for _, ch in ipairs(root:GetChildren()) do
+        if ch:IsA("ScreenGui") and not preExistingGuis[ch] then
+            pcall(function() ch:SetAttribute("BossHopperOwned", true) end)
+            table.insert(ownedFluentGuis, ch)
+        end
+    end
+end
 
 local Tabs = {
     Main = Window:CreateTab({ Title = "Hop", Icon = "crosshair" }),
@@ -1675,6 +1717,7 @@ local toggleGui = Instance.new("ScreenGui")
 toggleGui.Name = "BossHopperToggleGui"
 toggleGui.ResetOnSpawn = false
 toggleGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+pcall(function() toggleGui:SetAttribute("BossHopperOwned", true) end)
 do
     local okH, hui = pcall(gethui)
     toggleGui.Parent = (okH and hui) or CoreGui
@@ -1752,10 +1795,22 @@ local function cleanup()
     pcall(clearMirageEsp)
     pcall(setFloat, false)
     pcall(function() if toggleGui then toggleGui:Destroy() end end)
+    for _, g in ipairs(ownedFluentGuis) do
+        pcall(function() g:Destroy() end)
+    end
     pcall(function() Fluent:Destroy() end)
+    if typeof(getgenv) == "function" and getgenv()._BossHopperRunId == RUN_ID then
+        getgenv()._BossHopperCleanup = nil
+    end
 end
 
-if typeof(getgenv) == "function" then getgenv()._BossHopperCleanup = cleanup end
+if typeof(getgenv) == "function" then
+    if not isCurrentRun() then
+        cleanup()
+        return
+    end
+    getgenv()._BossHopperCleanup = cleanup
+end
 
 CombatState.HeartbeatConn = RunService.Heartbeat:Connect(function(dt)
     if not STATE.Running or not CombatState.Flying then return end
