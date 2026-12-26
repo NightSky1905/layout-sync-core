@@ -289,6 +289,8 @@ local RACE_DOORS = {
 
 local DEFAULT_DYNEX_LOADER = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/dnhatdz/Dynexhub/refs/heads/main/loader.lua"))()'
 
+local STATS_LIST = { "Melee", "Defense", "Sword", "Gun", "Demon Fruit" }
+
 local DEFAULT_SETTINGS = {
     SelectedBosses = { ["Dough King"] = true },
     AutoHop = false,
@@ -314,6 +316,9 @@ local DEFAULT_SETTINGS = {
     TweenSpeed = 240,
     HoverHeight = 20,
     AttackDelay = 0.09,
+    AutoStats = false,
+    AutoStatsTargets = { ["Melee"] = true, ["Defense"] = true },
+    AutoStatsStep = 3,
     AutoPullLever = false,
     AutoTeleportMirage = false,
     MirageEsp = false,
@@ -344,10 +349,10 @@ local function loadSettings()
                 local okD, dec = pcall(function() return HttpService:JSONDecode(raw) end)
                 if okD and type(dec) == "table" then
                     for k, v in pairs(dec) do
-                        if k == "SelectedBosses" and type(v) == "table" then
-                            cfg.SelectedBosses = {}
+                        if (k == "SelectedBosses" or k == "AutoStatsTargets") and type(v) == "table" then
+                            cfg[k] = {}
                             for bk, bv in pairs(v) do
-                                cfg.SelectedBosses[bk] = bv == true
+                                cfg[k][bk] = bv == true
                             end
                         elseif cfg[k] ~= nil then
                             cfg[k] = v
@@ -365,10 +370,10 @@ local function loadSettings()
         for k, v in pairs(extCfg) do
             if k == "Team" or k == "PreferredTeam" then
                 -- handled above
-            elseif k == "SelectedBosses" and type(v) == "table" then
-                cfg.SelectedBosses = {}
+            elseif (k == "SelectedBosses" or k == "AutoStatsTargets") and type(v) == "table" then
+                cfg[k] = {}
                 for bk, bv in pairs(v) do
-                    cfg.SelectedBosses[bk] = bv == true
+                    cfg[k][bk] = bv == true
                 end
             elseif cfg[k] ~= nil then
                 cfg[k] = v
@@ -1718,6 +1723,48 @@ Tabs.Combat:Button({
     end,
 })
 
+Tabs.Combat:Toggle({
+    Title = "Auto Stats",
+    Value = Settings.AutoStats,
+    Callback = function(v) Settings.AutoStats = v; saveSettings() end,
+})
+
+local defaultStatsList = {}
+for _, sn in ipairs(STATS_LIST) do
+    if Settings.AutoStatsTargets and Settings.AutoStatsTargets[sn] then
+        table.insert(defaultStatsList, sn)
+    end
+end
+Tabs.Combat:Dropdown({
+    Title = "Stats Target",
+    Values = STATS_LIST,
+    Value = defaultStatsList,
+    Multi = true,
+    Callback = function(val)
+        local sel = {}
+        if type(val) == "table" then
+            for k, v in pairs(val) do
+                if type(k) == "number" and type(v) == "string" then
+                    sel[v] = true
+                elseif type(k) == "string" and v == true then
+                    sel[k] = true
+                end
+            end
+        elseif type(val) == "string" and val ~= "" then
+            sel[val] = true
+        end
+        Settings.AutoStatsTargets = sel
+        saveSettings()
+    end,
+})
+
+Tabs.Combat:Slider({
+    Title = "Points Per Step",
+    Step = 1,
+    Value = { Min = 1, Max = 50, Default = Settings.AutoStatsStep or 3 },
+    Callback = function(v) Settings.AutoStatsStep = v; saveSettings() end,
+})
+
 -- TAB 3: LEVER (MIRAGE / BLUE GEAR)
 local LeverStatusParagraph = Tabs.Lever:Paragraph({ Title = "Status", Desc = "Off" })
 local LeverDebugParagraph = Tabs.Lever:Paragraph({ Title = "Pull Lever Requirements", Desc = "🔴 Checking..." })
@@ -1950,6 +1997,17 @@ Tabs.UI:Dropdown({
     end,
 })
 
+Tabs.UI:Button({
+    Title = "Reset Frag/h Tracker",
+    Callback = function()
+        local data = LocalPlayer:FindFirstChild("Data")
+        local fragsObj = data and data:FindFirstChild("Fragments")
+        local cur = fragsObj and tonumber(fragsObj.Value) or nil
+        if typeof(getgenv) == "function" then
+            getgenv()._BossHopperFragStats = { startTime = os.time(), lastFrags = cur, gained = 0 }
+        end
+    end,
+})
 Tabs.UI:Button({ Title = "Save Settings", Callback = function() saveSettings() end })
 Tabs.UI:Button({ Title = "Unload Script", Callback = function() if getgenv()._BossHopperCleanup then getgenv()._BossHopperCleanup() end end })
 
@@ -1973,7 +2031,8 @@ end
 local islandBtn = Instance.new("TextButton")
 islandBtn.Name = "DynamicIsland"
 islandBtn.AnchorPoint = Vector2.new(0.5, 0)
-islandBtn.Size = UDim2.fromOffset(260, 30)
+local islandW = (vp.X > 0 and vp.X < 380) and math.max(240, math.floor(vp.X - 24)) or 340
+islandBtn.Size = UDim2.fromOffset(islandW, 30)
 islandBtn.Position = UDim2.new(0.5, 0, 0, 8)
 islandBtn.BackgroundColor3 = Color3.fromHex("#1C1002")
 islandBtn.BackgroundTransparency = 0.06
@@ -2172,32 +2231,105 @@ task.spawn(function()
     end
 end)
 
--- Dynamic Island updater
+-- Fragment/hour session tracker (persists across server hops via getgenv)
+local localFragStats = { startTime = os.time(), lastFrags = nil, gained = 0 }
+local function getFragTracker()
+    if typeof(getgenv) == "function" then
+        local env = getgenv()
+        if type(env._BossHopperFragStats) ~= "table" then
+            env._BossHopperFragStats = { startTime = os.time(), lastFrags = nil, gained = 0 }
+        end
+        return env._BossHopperFragStats
+    end
+    return localFragStats
+end
+
+local function updateAndFormatFragRate()
+    local st = getFragTracker()
+    local data = LocalPlayer:FindFirstChild("Data")
+    local fragsObj = data and data:FindFirstChild("Fragments")
+    local cur = fragsObj and tonumber(fragsObj.Value) or nil
+    local nowT = os.time()
+    if cur ~= nil then
+        if st.lastFrags == nil then
+            st.lastFrags = cur
+            st.startTime = nowT
+        elseif cur > st.lastFrags then
+            st.gained = (st.gained or 0) + (cur - st.lastFrags)
+            st.lastFrags = cur
+        elseif cur < st.lastFrags then
+            -- Player spent fragments; track only positive gains
+            st.lastFrags = cur
+        end
+    end
+    local elapsed = math.max(0, nowT - (st.startTime or nowT))
+    local rate = elapsed >= 5 and ((st.gained or 0) / elapsed * 3600) or 0
+    if rate >= 1000 then
+        return string.format("%.1fk f/h", rate / 1000)
+    end
+    return string.format("%d f/h", math.floor(rate))
+end
+
+-- Auto Stats loop (future-proof: skips maxed stats if Points doesn't decrease)
+task.spawn(function()
+    local cappedUntil = {}
+    while STATE.Running do
+        if Settings.AutoStats then
+            local data = LocalPlayer:FindFirstChild("Data")
+            local ptsObj = data and data:FindFirstChild("Points")
+            local pts = ptsObj and tonumber(ptsObj.Value) or 0
+            if pts > 0 then
+                local targets = Settings.AutoStatsTargets
+                local step = math.max(1, math.floor(tonumber(Settings.AutoStatsStep) or 3))
+                local nowC = os.clock()
+                for _, statName in ipairs(STATS_LIST) do
+                    if not STATE.Running or not Settings.AutoStats then break end
+                    if targets and targets[statName] and nowC >= (cappedUntil[statName] or 0) then
+                        local curPts = tonumber(ptsObj.Value) or 0
+                        if curPts <= 0 then break end
+                        local amt = math.min(curPts, step)
+                        invokeCommF("AddPoint", statName, amt)
+                        task.wait(0.25)
+                        local afterPts = tonumber(ptsObj.Value) or 0
+                        if afterPts >= curPts then
+                            cappedUntil[statName] = os.clock() + 15
+                        end
+                    end
+                end
+            end
+        end
+        task.wait(0.8)
+    end
+end)
+
+-- Dynamic Island updater (with live fragments/hour)
 task.spawn(function()
     local GREEN = Color3.fromRGB(52, 211, 153)
     local CYAN = Color3.fromRGB(56, 189, 248)
     local AMBER = Color3.fromRGB(251, 191, 36)
     local RED = Color3.fromRGB(248, 113, 113)
-    local GRAY = Color3.fromRGB(148, 163, 184)
+    local GOLD = Color3.fromHex("#C9A24D")
     while STATE.Running do
+        local rateStr = updateAndFormatFragRate()
         if STATE.InOldServer then
             local rem = math.max(0, (Settings.OldServerWaitSeconds or 25) - (os.clock() - STATE.OldServerSince))
-            setIsland(string.format("Old server • Waiting %.0fs", rem), AMBER)
+            setIsland(string.format("Old server (%.0fs) • %s", rem, rateStr), AMBER)
         elseif STATE.TeleportFailedMsg then
-            setIsland("Server full (772) • Retrying", RED)
+            setIsland("Error 772 • Retrying • " .. rateStr, RED)
         elseif Settings.AutoFarmBoss and CombatState.Target then
-            setIsland(CombatState.Status, GREEN)
+            setIsland(CombatState.Status .. " • " .. rateStr, GREEN)
         elseif V4State.Active then
-            setIsland(V4State.Status, CYAN)
+            setIsland(V4State.Status .. " • " .. rateStr, CYAN)
         elseif LeverState.Active and LeverState.Status ~= "" then
             local good = LeverState.Status:find("Pulled") or LeverState.Status:find("Blue Gear")
-            setIsland(LeverState.Status, good and GREEN or CYAN)
+            setIsland(LeverState.Status .. " • " .. rateStr, good and GREEN or CYAN)
         elseif Settings.AutoHop then
-            setIsland(STATE.LastHopText ~= "None" and ("Hop: " .. STATE.LastHopText) or "Scanning Hop Server...", CYAN)
+            local htxt = STATE.LastHopText ~= "None" and ("Hop: " .. STATE.LastHopText) or "Scanning..."
+            setIsland(htxt .. " • " .. rateStr, CYAN)
         else
-            setIsland("Ready • Click to toggle UI", GRAY)
+            setIsland("Ready • " .. rateStr, GOLD)
         end
-        task.wait(0.25)
+        task.wait(0.35)
     end
 end)
 
