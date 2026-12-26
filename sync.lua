@@ -1,4 +1,4 @@
--- Boss Hopper & Auto V4 (English) — Fluent Renewed UI
+-- Boss Hopper & Auto V4 (English) — WindUI (Mellowsi theme)
 -- Clean, modular, auto-saved config, zero-jitter Heartbeat flight, safe Fast Attack
 
 if not game:IsLoaded() then
@@ -152,19 +152,82 @@ do
 end
 if not isCurrentRun() then return end
 
--- Load Fluent Renewed UI (MIT License)
-local Fluent
+-- Load WindUI (MIT License — https://github.com/Footagesus/WindUI)
+local WindUI
 do
-    local url = "https://github.com/ActualMasterOogway/Fluent-Renewed/releases/latest/download/Fluent.luau"
-    local ok, src = pcall(function() return game:HttpGetAsync(url) end)
-    if not isCurrentRun() then return end
-    if not ok or type(src) ~= "string" or src == "" then
-        src = game:HttpGet(url)
+    local urls = {
+        "https://github.com/Footagesus/WindUI/releases/latest/download/main.lua",
+        "https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua",
+    }
+    local src
+    for _, url in ipairs(urls) do
+        local ok, res = pcall(function() return game:HttpGetAsync(url) end)
+        if not isCurrentRun() then return end
+        if not ok or type(res) ~= "string" or res == "" then
+            ok, res = pcall(function() return game:HttpGet(url) end)
+            if not isCurrentRun() then return end
+        end
+        if ok and type(res) == "string" and res ~= "" then
+            src = res
+            break
+        end
     end
-    if not isCurrentRun() then return end
-    Fluent = loadstring(src)()
+    if not isCurrentRun() or not src then return end
+    WindUI = loadstring(src)()
 end
-if not isCurrentRun() then return end
+if not isCurrentRun() or not WindUI then return end
+
+local WINDUI_THEMES = {
+    "Mellowsi", "Dark", "Light", "Rose", "Plant", "Red", "Indigo",
+    "Sky", "Violet", "Amber", "Emerald", "Midnight", "Crimson",
+    "MonokaiPro", "CottonCandy", "Rainbow",
+}
+local WINDUI_THEME_SET = {}
+for _, tn in ipairs(WINDUI_THEMES) do WINDUI_THEME_SET[tn] = true end
+
+local function notify(title, content, duration)
+    pcall(function()
+        WindUI:Notify({
+            Title = tostring(title or ""),
+            Content = tostring(content or ""),
+            Duration = duration or 4,
+        })
+    end)
+end
+
+local function setParaText(p, txt)
+    if not p then return end
+    local s = tostring(txt or "")
+    pcall(function()
+        if typeof(p.SetDesc) == "function" then
+            p:SetDesc(s)
+        elseif p.ParagraphFrame and typeof(p.ParagraphFrame.SetDesc) == "function" then
+            p.ParagraphFrame:SetDesc(s)
+        end
+    end)
+end
+
+local function setToggleVal(t, v)
+    if not t then return end
+    pcall(function()
+        if typeof(t.Set) == "function" then
+            t:Set(v, false)
+        elseif typeof(t.SetValue) == "function" then
+            t:SetValue(v)
+        end
+    end)
+end
+
+local function setSliderVal(s, v)
+    if not s then return end
+    pcall(function()
+        if typeof(s.Set) == "function" then
+            s:Set(v)
+        elseif typeof(s.SetValue) == "function" then
+            s:SetValue(v)
+        end
+    end
+end
 
 -- ============================================================================
 -- CONSTANTS & SETTINGS
@@ -260,7 +323,7 @@ local DEFAULT_SETTINGS = {
     AutoActivateRace = false,
     AutoSelectTeam = true,
     PreferredTeam = "Pirates",
-    Theme = "Dark",
+    Theme = "Mellowsi",
 }
 
 local function deepCopy(t)
@@ -315,6 +378,11 @@ local function loadSettings()
 
     if type(cfg.DynexScriptUrl) ~= "string" or cfg.DynexScriptUrl:match("^%s*$") then
         cfg.DynexScriptUrl = DEFAULT_DYNEX_LOADER
+    end
+
+    -- Migrate old Fluent Renewed theme names to WindUI Mellowsi
+    if not WINDUI_THEME_SET[cfg.Theme] then
+        cfg.Theme = "Mellowsi"
     end
 
     -- Migrate old Vietnamese mode names cleanly
@@ -805,7 +873,7 @@ local function findHopServerMenu()
     end
     for _, root in ipairs(getUiRoots()) do
         for _, ch in ipairs(root:GetChildren()) do
-            if ch:IsA("ScreenGui") and ch.Name ~= "RealKid Hub" and ch.Name ~= "BossHopperToggleGui" and not ch.Name:find("FluentRenewed", 1, true) then
+            if ch:IsA("ScreenGui") and ch.Name ~= "RealKid Hub" and ch.Name ~= "BossHopperToggleGui" and ch:GetAttribute("BossHopperOwned") ~= true and not ch.Name:find("FluentRenewed", 1, true) and not ch.Name:find("WindUI", 1, true) then
                 for _, obj in ipairs(ch:GetDescendants()) do
                     if obj:IsA("TextLabel") then
                         local norm = normalize(obj.Text)
@@ -1345,7 +1413,7 @@ local function autoChooseGearStep()
 end
 
 -- ============================================================================
--- FLUENT RENEWED UI (COMPACT, ENGLISH)
+-- WINDUI (MELLOWSI THEME, COMPACT, ENGLISH)
 -- ============================================================================
 
 if not isCurrentRun() then return end
@@ -1357,56 +1425,82 @@ for _, root in ipairs(getOwnedGuiRoots()) do
 end
 
 local vp = Workspace.CurrentCamera and Workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
-local winW = math.clamp(math.floor(vp.X - 36), 460, 560)
-local winH = math.clamp(math.floor(vp.Y - 90), 340, 440)
-if vp.X > 0 and vp.X < 496 then winW = math.max(360, math.floor(vp.X - 24)) end
-if vp.Y > 0 and vp.Y < 430 then winH = math.max(260, math.floor(vp.Y - 56)) end
+local winW = math.clamp(math.floor(vp.X - 36), 480, 580)
+local winH = math.clamp(math.floor(vp.Y - 90), 350, 460)
+if vp.X > 0 and vp.X < 516 then winW = math.max(380, math.floor(vp.X - 24)) end
+if vp.Y > 0 and vp.Y < 440 then winH = math.max(270, math.floor(vp.Y - 56)) end
 
-local Window = Fluent:CreateWindow({
+local activeTheme = WINDUI_THEME_SET[Settings.Theme] and Settings.Theme or "Mellowsi"
+local Window = WindUI:CreateWindow({
     Title = "Boss Hopper",
-    SubTitle = "Blox Fruits",
-    TabWidth = 125,
+    Author = "Blox Fruits",
+    Folder = "BossHopperWindUI",
+    Icon = "crosshair",
     Size = UDim2.fromOffset(winW, winH),
-    Resize = false, -- In Fluent Renewed, Resize=true scales Size by ViewportSize/1920x1080 and shrinks the UI!
     MinSize = Vector2.new(math.min(460, winW), math.min(340, winH)),
-    Acrylic = false,
-    Theme = Settings.Theme or "Dark",
-    MinimizeKey = Enum.KeyCode.RightControl,
+    MaxSize = Vector2.new(860, 620),
+    Theme = activeTheme,
+    Transparent = false,
+    Resizable = true,
+    HideSearchBar = true,
+    OpenButton = { Enabled = false },
+    Topbar = {
+        Height = 44,
+        ButtonsType = "Mac",
+    },
 })
+pcall(function() WindUI:SetTheme(activeTheme) end)
+pcall(function() Window:SetToggleKey(Enum.KeyCode.RightControl) end)
 
-local ownedFluentGuis = {}
+local ownedUiGuis = {}
+local seenOwnedGui = {}
+local function trackOwnedGui(g)
+    if typeof(g) == "Instance" and g:IsA("ScreenGui") and not seenOwnedGui[g] then
+        seenOwnedGui[g] = true
+        pcall(function() g:SetAttribute("BossHopperOwned", true) end)
+        table.insert(ownedUiGuis, g)
+    end
+end
+for _, g in ipairs({ WindUI.ScreenGui, WindUI.NotificationGui, WindUI.DropdownGui, WindUI.TooltipGui }) do
+    trackOwnedGui(g)
+end
 for _, root in ipairs(getOwnedGuiRoots()) do
     for _, ch in ipairs(root:GetChildren()) do
         if ch:IsA("ScreenGui") and not preExistingGuis[ch] then
-            pcall(function() ch:SetAttribute("BossHopperOwned", true) end)
-            table.insert(ownedFluentGuis, ch)
+            trackOwnedGui(ch)
         end
     end
 end
 
 local Tabs = {
-    Main = Window:CreateTab({ Title = "Hop", Icon = "crosshair" }),
-    Combat = Window:CreateTab({ Title = "Combat", Icon = "swords" }),
-    Lever = Window:CreateTab({ Title = "Lever", Icon = "moon" }),
-    V4 = Window:CreateTab({ Title = "Auto V4", Icon = "sparkles" }),
-    Settings = Window:CreateTab({ Title = "Settings", Icon = "settings" }),
-    UI = Window:CreateTab({ Title = "UI & Error", Icon = "shield" }),
+    Main = Window:Tab({ Title = "Hop", Icon = "crosshair" }),
+    Combat = Window:Tab({ Title = "Combat", Icon = "swords" }),
+    Lever = Window:Tab({ Title = "Lever", Icon = "moon" }),
+    V4 = Window:Tab({ Title = "Auto V4", Icon = "sparkles" }),
+    Settings = Window:Tab({ Title = "Settings", Icon = "settings" }),
+    UI = Window:Tab({ Title = "UI & Error", Icon = "shield" }),
 }
 
 -- TAB 1: HOP
-local StatusParagraph = Tabs.Main:CreateParagraph("Status", { Title = "Status", Content = "Starting..." })
-local CurrentServerParagraph = Tabs.Main:CreateParagraph("CurrentServer", { Title = "Current Server", Content = "Scanning..." })
+local StatusParagraph = Tabs.Main:Paragraph({ Title = "Status", Desc = "Starting..." })
+local CurrentServerParagraph = Tabs.Main:Paragraph({ Title = "Current Server", Desc = "Scanning..." })
 
-local AutoHopToggle = Tabs.Main:CreateToggle("AutoHop", { Title = "Auto Hop", Default = Settings.AutoHop })
-AutoHopToggle:OnChanged(function(v) Settings.AutoHop = v; saveSettings() end)
+local AutoHopToggle = Tabs.Main:Toggle({
+    Title = "Auto Hop",
+    Value = Settings.AutoHop,
+    Callback = function(v) Settings.AutoHop = v; saveSettings() end,
+})
 
-local AutoOpenToggle = Tabs.Main:CreateToggle("AutoOpenDynex", { Title = "Auto Open Dynex", Default = Settings.AutoOpenDynex })
-AutoOpenToggle:OnChanged(function(v) Settings.AutoOpenDynex = v; saveSettings() end)
+local AutoOpenToggle = Tabs.Main:Toggle({
+    Title = "Auto Open Dynex",
+    Value = Settings.AutoOpenDynex,
+    Callback = function(v) Settings.AutoOpenDynex = v; saveSettings() end,
+})
 
-Tabs.Main:CreateButton({ Title = "Open Hop Panel", Callback = function() openDynexHopMenu() end })
-Tabs.Main:CreateButton({
+Tabs.Main:Button({ Title = "Open Hop Panel", Callback = function() openDynexHopMenu() end })
+Tabs.Main:Button({
     Title = "Copy Server JobId",
-    Description = tostring(game.JobId),
+    Desc = tostring(game.JobId),
     Callback = function()
         local jid = tostring(game.JobId or "")
         local copied = false
@@ -1415,16 +1509,12 @@ Tabs.Main:CreateButton({
         elseif typeof(toclipboard) == "function" then
             copied = pcall(toclipboard, jid)
         end
-        Fluent:Notify({
-            Title = copied and "Copied JobId" or "Server JobId",
-            Content = jid,
-            Duration = 3,
-        })
+        notify(copied and "Copied JobId" or "Server JobId", jid, 3)
     end,
 })
-Tabs.Main:CreateButton({
+Tabs.Main:Button({
     Title = "Copy Join Script",
-    Description = "Copy TeleportToPlaceInstance snippet",
+    Desc = "Copy TeleportToPlaceInstance snippet",
     Callback = function()
         local snippet = string.format(
             'game:GetService("TeleportService"):TeleportToPlaceInstance(%d, "%s", game:GetService("Players").LocalPlayer)',
@@ -1437,11 +1527,7 @@ Tabs.Main:CreateButton({
         elseif typeof(toclipboard) == "function" then
             copied = pcall(toclipboard, snippet)
         end
-        Fluent:Notify({
-            Title = copied and "Copied Join Script" or "Join Script",
-            Content = snippet,
-            Duration = 3,
-        })
+        notify(copied and "Copied Join Script" or "Join Script", snippet, 3)
     end,
 })
 
@@ -1464,19 +1550,18 @@ local function parseJoinTarget(raw)
     return nil, nil
 end
 
-local JoinJobIdInput = Tabs.Main:CreateInput("JoinJobIdInput", {
+local JoinJobIdInput = Tabs.Main:Input({
     Title = "Paste JobId to Join",
-    Default = "",
+    Value = "",
     Placeholder = "Paste JobId or join script...",
-    Finished = false,
     Callback = function(v)
         pendingJoinInput = tostring(v or "")
     end,
 })
 
-Tabs.Main:CreateButton({
+Tabs.Main:Button({
     Title = "Join JobId",
-    Description = "Teleport to pasted JobId or join script",
+    Desc = "Teleport to pasted JobId or join script",
     Callback = function()
         local raw = pendingJoinInput
         if raw == "" then
@@ -1485,11 +1570,11 @@ Tabs.Main:CreateButton({
         end
         local placeId, jobId = parseJoinTarget(raw)
         if not jobId then
-            Fluent:Notify({ Title = "Invalid JobId", Content = "Paste a valid JobId or TeleportToPlaceInstance snippet.", Duration = 4 })
+            notify("Invalid JobId", "Paste a valid JobId or TeleportToPlaceInstance snippet.", 4)
             return
         end
         if jobId == tostring(game.JobId or "") and placeId == game.PlaceId then
-            Fluent:Notify({ Title = "Already in Server", Content = jobId, Duration = 3 })
+            notify("Already in Server", jobId, 3)
             return
         end
         STATE.LastHopText = "JobId (" .. jobId:sub(1, 8) .. "...)"
@@ -1497,14 +1582,14 @@ Tabs.Main:CreateButton({
             TeleportService:TeleportToPlaceInstance(placeId, jobId, LocalPlayer)
         end)
         if okTp then
-            Fluent:Notify({ Title = "Joining Server...", Content = jobId, Duration = 4 })
+            notify("Joining Server...", jobId, 4)
         else
-            Fluent:Notify({ Title = "Join Failed", Content = tostring(errTp or "Teleport error"), Duration = 5 })
+            notify("Join Failed", tostring(errTp or "Teleport error"), 5)
         end
     end,
 })
 
-Tabs.Main:CreateButton({
+Tabs.Main:Button({
     Title = "Hop Now",
     Callback = function()
         local menu = findHopServerMenu()
@@ -1533,71 +1618,96 @@ Tabs.Main:CreateButton({
     end,
 })
 
-local BossDropdown = Tabs.Main:CreateDropdown("SelectedBosses", {
+local defaultSelectedList = {}
+for _, b in ipairs(BOSS_LIST) do
+    if Settings.SelectedBosses[b] then table.insert(defaultSelectedList, b) end
+end
+Tabs.Main:Dropdown({
     Title = "Targets",
     Values = BOSS_LIST,
+    Value = defaultSelectedList,
     Multi = true,
-    Default = (function()
-        local l = {}
-        for _, b in ipairs(BOSS_LIST) do if Settings.SelectedBosses[b] then table.insert(l, b) end end
-        return l
-    end)(),
+    Callback = function(val)
+        local sel = {}
+        if type(val) == "table" then
+            for k, v in pairs(val) do
+                if type(k) == "number" and type(v) == "string" then
+                    sel[v] = true
+                elseif type(k) == "string" and v == true then
+                    sel[k] = true
+                end
+            end
+        elseif type(val) == "string" and val ~= "" then
+            sel[val] = true
+        end
+        Settings.SelectedBosses = sel
+        saveSettings()
+    end,
 })
-BossDropdown:OnChanged(function(val)
-    local sel = {}
-    if type(val) == "table" then for k, v in pairs(val) do if v then sel[k] = true end end end
-    Settings.SelectedBosses = sel
-    saveSettings()
-end)
 
-local LiveCountsParagraph = Tabs.Main:CreateParagraph("LiveCounts", { Title = "Live Counts", Content = "Waiting for Hop Server..." })
+local LiveCountsParagraph = Tabs.Main:Paragraph({ Title = "Live Counts", Desc = "Waiting for Hop Server..." })
 
 -- TAB 2: COMBAT
-local FarmStatusParagraph = Tabs.Combat:CreateParagraph("FarmStatus", { Title = "Combat Status", Content = "Idle" })
+local FarmStatusParagraph = Tabs.Combat:Paragraph({ Title = "Combat Status", Desc = "Idle" })
 
-local AutoFarmToggle = Tabs.Combat:CreateToggle("AutoFarmBoss", { Title = "Auto Farm Boss", Default = Settings.AutoFarmBoss })
-AutoFarmToggle:OnChanged(function(v)
-    Settings.AutoFarmBoss = v
-    if not v then
-        CombatState.Target, CombatState.TargetKey = nil, nil
-        if not LeverState.Active and not V4State.Active then setFloat(false) end
-        CombatState.Status = "Off"
-    end
-    saveSettings()
-end)
+Tabs.Combat:Toggle({
+    Title = "Auto Farm Boss",
+    Value = Settings.AutoFarmBoss,
+    Callback = function(v)
+        Settings.AutoFarmBoss = v
+        if not v then
+            CombatState.Target, CombatState.TargetKey = nil, nil
+            if not LeverState.Active and not V4State.Active then setFloat(false) end
+            CombatState.Status = "Off"
+        end
+        saveSettings()
+    end,
+})
 
-local WeaponDropdown = Tabs.Combat:CreateDropdown("WeaponType", {
+Tabs.Combat:Dropdown({
     Title = "Weapon",
     Values = { "Melee", "Sword" },
+    Value = Settings.WeaponType or "Melee",
     Multi = false,
-    Default = Settings.WeaponType or "Melee",
+    Callback = function(v) Settings.WeaponType = v; saveSettings() end,
 })
-WeaponDropdown:OnChanged(function(v) Settings.WeaponType = v; saveSettings() end)
 
-local AttackDelaySlider = Tabs.Combat:CreateSlider("AttackDelay", { Title = "Attack Delay (s)", Default = Settings.AttackDelay, Min = 0.06, Max = 0.35, Rounding = 2 })
-AttackDelaySlider:OnChanged(function(v) Settings.AttackDelay = v; saveSettings() end)
+local AttackDelaySlider = Tabs.Combat:Slider({
+    Title = "Attack Delay (s)",
+    Step = 0.01,
+    Value = { Min = 0.06, Max = 0.35, Default = Settings.AttackDelay },
+    Callback = function(v) Settings.AttackDelay = v; saveSettings() end,
+})
 
-local FastAttackDropdown = Tabs.Combat:CreateDropdown("FastAttackMode", {
+Tabs.Combat:Dropdown({
     Title = "Fast Attack Mode",
     Values = { "Balanced", "Smooth", "Max" },
+    Value = Settings.FastAttackMode or "Smooth",
     Multi = false,
-    Default = Settings.FastAttackMode or "Smooth",
+    Callback = function(v)
+        Settings.FastAttackMode = v
+        local d = (v == "Balanced" and 0.13) or (v == "Max" and 0.065) or 0.09
+        Settings.AttackDelay = d
+        setSliderVal(AttackDelaySlider, d)
+        saveSettings()
+    end,
 })
-FastAttackDropdown:OnChanged(function(v)
-    Settings.FastAttackMode = v
-    local d = (v == "Balanced" and 0.13) or (v == "Max" and 0.065) or 0.09
-    Settings.AttackDelay = d
-    pcall(function() AttackDelaySlider:SetValue(d) end)
-    saveSettings()
-end)
 
-local SpeedSlider = Tabs.Combat:CreateSlider("TweenSpeed", { Title = "Flight Speed (studs/s)", Default = Settings.TweenSpeed, Min = 100, Max = 350, Rounding = 0 })
-SpeedSlider:OnChanged(function(v) Settings.TweenSpeed = v; saveSettings() end)
+Tabs.Combat:Slider({
+    Title = "Flight Speed (studs/s)",
+    Step = 1,
+    Value = { Min = 100, Max = 350, Default = Settings.TweenSpeed },
+    Callback = function(v) Settings.TweenSpeed = v; saveSettings() end,
+})
 
-local HoverSlider = Tabs.Combat:CreateSlider("HoverHeight", { Title = "Hover Height", Default = Settings.HoverHeight, Min = 8, Max = 40, Rounding = 0 })
-HoverSlider:OnChanged(function(v) Settings.HoverHeight = v; saveSettings() end)
+Tabs.Combat:Slider({
+    Title = "Hover Height",
+    Step = 1,
+    Value = { Min = 8, Max = 40, Default = Settings.HoverHeight },
+    Callback = function(v) Settings.HoverHeight = v; saveSettings() end,
+})
 
-Tabs.Combat:CreateButton({
+Tabs.Combat:Button({
     Title = "Enter Dough / Cake Portal",
     Callback = function()
         if isInDimensionalShift() or tryRequestMirrorEntrance() then return end
@@ -1609,70 +1719,91 @@ Tabs.Combat:CreateButton({
 })
 
 -- TAB 3: LEVER (MIRAGE / BLUE GEAR)
-local LeverStatusParagraph = Tabs.Lever:CreateParagraph("LeverStatus", { Title = "Status", Content = "Off" })
-local LeverDebugParagraph = Tabs.Lever:CreateParagraph("LeverDebug", { Title = "Pull Lever Requirements", Content = "🔴 Checking..." })
+local LeverStatusParagraph = Tabs.Lever:Paragraph({ Title = "Status", Desc = "Off" })
+local LeverDebugParagraph = Tabs.Lever:Paragraph({ Title = "Pull Lever Requirements", Desc = "🔴 Checking..." })
 
-local AutoPullLeverToggle = Tabs.Lever:CreateToggle("AutoPullLever", { Title = "Auto Pull Lever", Default = Settings.AutoPullLever })
-local MirageEspToggle = Tabs.Lever:CreateToggle("MirageEsp", { Title = "Mirage & Gear ESP", Default = Settings.MirageEsp })
+local MirageEspToggle = Tabs.Lever:Toggle({
+    Title = "Mirage & Gear ESP",
+    Value = Settings.MirageEsp,
+    Callback = function(v)
+        Settings.MirageEsp = v
+        if not v and not Settings.AutoPullLever then clearMirageEsp() end
+        saveSettings()
+    end,
+})
 
-MirageEspToggle:OnChanged(function(v)
-    Settings.MirageEsp = v
-    if not v and not Settings.AutoPullLever then clearMirageEsp() end
-    saveSettings()
-end)
-AutoPullLeverToggle:OnChanged(function(v)
-    Settings.AutoPullLever = v
-    if v then
-        Settings.MirageEsp = true
-        pcall(function() MirageEspToggle:SetValue(true) end)
-    else
-        stopMove(); LeverState.Active = false; LeverState.Status = "Off"
-        if not Settings.MirageEsp then clearMirageEsp() end
-    end
-    saveSettings()
-end)
+Tabs.Lever:Toggle({
+    Title = "Auto Pull Lever",
+    Value = Settings.AutoPullLever,
+    Callback = function(v)
+        Settings.AutoPullLever = v
+        if v then
+            Settings.MirageEsp = true
+            setToggleVal(MirageEspToggle, true)
+        else
+            stopMove(); LeverState.Active = false; LeverState.Status = "Off"
+            if not Settings.MirageEsp then clearMirageEsp() end
+        end
+        saveSettings()
+    end,
+})
 
-local AutoMirageToggle = Tabs.Lever:CreateToggle("AutoTeleportMirage", { Title = "Auto Fly to Mirage", Default = Settings.AutoTeleportMirage })
-AutoMirageToggle:OnChanged(function(v) Settings.AutoTeleportMirage = v; if not v then stopMove() end; saveSettings() end)
+Tabs.Lever:Toggle({
+    Title = "Auto Fly to Mirage",
+    Value = Settings.AutoTeleportMirage,
+    Callback = function(v) Settings.AutoTeleportMirage = v; if not v then stopMove() end; saveSettings() end,
+})
 
-Tabs.Lever:CreateButton({ Title = "Check Requirements", Callback = function() LeverDebugParagraph:SetValue(runLeverDiagnostic()) end })
-Tabs.Lever:CreateButton({ Title = "Fly to Mirage", Callback = function() local p = findMirageCenterPos(); if p then flyTo(p) end end })
-Tabs.Lever:CreateButton({ Title = "Look Moon & Activate", Callback = function() lookAtMoonAndActivate() end })
-Tabs.Lever:CreateButton({ Title = "Fly to Blue Gear", Callback = function() local g = findBlueGear(); if g then flyTo(g.Position) end end })
-Tabs.Lever:CreateButton({
+Tabs.Lever:Button({ Title = "Check Requirements", Callback = function() setParaText(LeverDebugParagraph, runLeverDiagnostic()) end })
+Tabs.Lever:Button({ Title = "Fly to Mirage", Callback = function() local p = findMirageCenterPos(); if p then flyTo(p) end end })
+Tabs.Lever:Button({ Title = "Look Moon & Activate", Callback = function() lookAtMoonAndActivate() end })
+Tabs.Lever:Button({ Title = "Fly to Blue Gear", Callback = function() local g = findBlueGear(); if g then flyTo(g.Position) end end })
+Tabs.Lever:Button({
     Title = "Enter Temple & Pull Lever",
     Callback = function()
         local ok, msg = pullLeverNow()
-        if ok then Fluent:Notify({ Title = "✅ Pull Lever Success!", Content = msg, Duration = 5 }) end
+        if ok then notify("✅ Pull Lever Success!", msg, 5) end
     end,
 })
 
 -- TAB 4: AUTO V4
-local V4StatusParagraph = Tabs.V4:CreateParagraph("V4Status", { Title = "V4 Status", Content = "Idle" })
+local V4StatusParagraph = Tabs.V4:Paragraph({ Title = "V4 Status", Desc = "Idle" })
 
-local AutoTrialToggle = Tabs.V4:CreateToggle("AutoFinishTrial", { Title = "Auto Complete Trial", Default = Settings.AutoFinishTrial })
-AutoTrialToggle:OnChanged(function(v) Settings.AutoFinishTrial = v; if not v then V4State.Active = false; stopMove() end; saveSettings() end)
+Tabs.V4:Toggle({
+    Title = "Auto Complete Trial",
+    Value = Settings.AutoFinishTrial,
+    Callback = function(v) Settings.AutoFinishTrial = v; if not v then V4State.Active = false; stopMove() end; saveSettings() end,
+})
 
-local AutoChooseGearToggle = Tabs.V4:CreateToggle("AutoChooseGear", { Title = "Auto Choose Gear", Default = Settings.AutoChooseGear })
-AutoChooseGearToggle:OnChanged(function(v) Settings.AutoChooseGear = v; saveSettings() end)
+Tabs.V4:Toggle({
+    Title = "Auto Choose Gear",
+    Value = Settings.AutoChooseGear,
+    Callback = function(v) Settings.AutoChooseGear = v; saveSettings() end,
+})
 
-local AutoTrainGearToggle = Tabs.V4:CreateToggle("AutoTrainGear", { Title = "Auto Train Gear", Default = Settings.AutoTrainGear })
-AutoTrainGearToggle:OnChanged(function(v) Settings.AutoTrainGear = v; saveSettings() end)
+Tabs.V4:Toggle({
+    Title = "Auto Train Gear",
+    Value = Settings.AutoTrainGear,
+    Callback = function(v) Settings.AutoTrainGear = v; saveSettings() end,
+})
 
-local AutoActivateRaceToggle = Tabs.V4:CreateToggle("AutoActivateRace", { Title = "Auto Activate Race", Default = Settings.AutoActivateRace })
-AutoActivateRaceToggle:OnChanged(function(v) Settings.AutoActivateRace = v; saveSettings() end)
+Tabs.V4:Toggle({
+    Title = "Auto Activate Race",
+    Value = Settings.AutoActivateRace,
+    Callback = function(v) Settings.AutoActivateRace = v; saveSettings() end,
+})
 
-Tabs.V4:CreateButton({
+Tabs.V4:Button({
     Title = "Go to Race Door",
     Callback = function()
         local door = RACE_DOORS[getRaceName()]
         if door then flyTo(door) end
     end,
 })
-Tabs.V4:CreateButton({ Title = "Go to Temple of Time", Callback = function() invokeCommF("requestEntrance", TEMPLE_ENTRANCE_POS); flyTo(TEMPLE_INSIDE_POS) end })
-Tabs.V4:CreateButton({ Title = "Go to Ancient Clock", Callback = function() flyTo(CLOCK_POS) end })
-Tabs.V4:CreateButton({ Title = "Go to Ancient One", Callback = function() flyTo(ANCIENT_ONE_POS) end })
-Tabs.V4:CreateButton({
+Tabs.V4:Button({ Title = "Go to Temple of Time", Callback = function() invokeCommF("requestEntrance", TEMPLE_ENTRANCE_POS); flyTo(TEMPLE_INSIDE_POS) end })
+Tabs.V4:Button({ Title = "Go to Ancient Clock", Callback = function() flyTo(CLOCK_POS) end })
+Tabs.V4:Button({ Title = "Go to Ancient One", Callback = function() flyTo(ANCIENT_ONE_POS) end })
+Tabs.V4:Button({
     Title = "Reset Character",
     Callback = function()
         local head = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Head")
@@ -1681,72 +1812,107 @@ Tabs.V4:CreateButton({
 })
 
 -- TAB 5: SETTINGS
-Tabs.Settings:CreateInput("DynexScriptUrl", {
+Tabs.Settings:Input({
     Title = "Dynex Hop URL / Loadstring",
-    Default = Settings.DynexScriptUrl or "",
+    Value = Settings.DynexScriptUrl or DEFAULT_DYNEX_LOADER,
     Placeholder = "https://... or loadstring(...)",
-    Finished = true,
     Callback = function(v) Settings.DynexScriptUrl = tostring(v or ""); saveSettings() end,
 })
 
-local StopOnFoundToggle = Tabs.Settings:CreateToggle("StopWhenBossFound", { Title = "Hold When Target Present", Default = Settings.StopWhenBossFound })
-StopOnFoundToggle:OnChanged(function(v) Settings.StopWhenBossFound = v; saveSettings() end)
+Tabs.Settings:Toggle({
+    Title = "Hold When Target Present",
+    Value = Settings.StopWhenBossFound,
+    Callback = function(v) Settings.StopWhenBossFound = v; saveSettings() end,
+})
 
-local FullMoonHoldSlider = Tabs.Settings:CreateSlider("FullMoonHoldStart", {
+Tabs.Settings:Slider({
     Title = "Hold Full Moon From (ClockTime)",
-    Default = Settings.FullMoonHoldStart,
-    Min = 6,
-    Max = 18,
-    Rounding = 0,
+    Step = 1,
+    Value = { Min = 6, Max = 18, Default = Settings.FullMoonHoldStart },
+    Callback = function(v) Settings.FullMoonHoldStart = v; saveSettings() end,
 })
-FullMoonHoldSlider:OnChanged(function(v) Settings.FullMoonHoldStart = v; saveSettings() end)
 
-local InitialDelaySlider = Tabs.Settings:CreateSlider("InitialCheckDelay", { Title = "Initial Check Delay (s)", Default = Settings.InitialCheckDelay, Min = 0, Max = 10, Rounding = 1 })
-InitialDelaySlider:OnChanged(function(v) Settings.InitialCheckDelay = v; saveSettings() end)
+Tabs.Settings:Slider({
+    Title = "Initial Check Delay (s)",
+    Step = 0.1,
+    Value = { Min = 0, Max = 10, Default = Settings.InitialCheckDelay },
+    Callback = function(v) Settings.InitialCheckDelay = v; saveSettings() end,
+})
 
-local AfterGoneSlider = Tabs.Settings:CreateSlider("AfterBossGoneDelay", { Title = "After Gone Delay (s)", Default = Settings.AfterBossGoneDelay, Min = 0.5, Max = 10, Rounding = 1 })
-AfterGoneSlider:OnChanged(function(v) Settings.AfterBossGoneDelay = v; saveSettings() end)
+Tabs.Settings:Slider({
+    Title = "After Gone Delay (s)",
+    Step = 0.1,
+    Value = { Min = 0.5, Max = 10, Default = Settings.AfterBossGoneDelay },
+    Callback = function(v) Settings.AfterBossGoneDelay = v; saveSettings() end,
+})
 
-local RequireMinToggle = Tabs.Settings:CreateToggle("RequireMinCount", { Title = "Require Min Server Count", Default = Settings.RequireMinCount })
-RequireMinToggle:OnChanged(function(v) Settings.RequireMinCount = v; saveSettings() end)
+Tabs.Settings:Toggle({
+    Title = "Require Min Server Count",
+    Value = Settings.RequireMinCount,
+    Callback = function(v) Settings.RequireMinCount = v; saveSettings() end,
+})
 
-local MinCountSlider = Tabs.Settings:CreateSlider("MinCount", { Title = "Min Server Count", Default = Settings.MinCount, Min = 1, Max = 20, Rounding = 0 })
-MinCountSlider:OnChanged(function(v) Settings.MinCount = v; saveSettings() end)
+Tabs.Settings:Slider({
+    Title = "Min Server Count",
+    Step = 1,
+    Value = { Min = 1, Max = 20, Default = Settings.MinCount },
+    Callback = function(v) Settings.MinCount = v; saveSettings() end,
+})
 
-local ScanIntervalSlider = Tabs.Settings:CreateSlider("ScanInterval", { Title = "Scan Interval (s)", Default = Settings.ScanInterval, Min = 0.2, Max = 5, Rounding = 1 })
-ScanIntervalSlider:OnChanged(function(v) Settings.ScanInterval = v; saveSettings() end)
+Tabs.Settings:Slider({
+    Title = "Scan Interval (s)",
+    Step = 0.1,
+    Value = { Min = 0.2, Max = 5, Default = Settings.ScanInterval },
+    Callback = function(v) Settings.ScanInterval = v; saveSettings() end,
+})
 
-local ClickCooldownSlider = Tabs.Settings:CreateSlider("ClickCooldown", { Title = "Click Cooldown (s)", Default = Settings.ClickCooldown, Min = 1, Max = 15, Rounding = 1 })
-ClickCooldownSlider:OnChanged(function(v) Settings.ClickCooldown = v; saveSettings() end)
+Tabs.Settings:Slider({
+    Title = "Click Cooldown (s)",
+    Step = 0.1,
+    Value = { Min = 1, Max = 15, Default = Settings.ClickCooldown },
+    Callback = function(v) Settings.ClickCooldown = v; saveSettings() end,
+})
 
-local FullCooldownSlider = Tabs.Settings:CreateSlider("FullServerCooldown", { Title = "Full Server Retry (s)", Default = Settings.FullServerCooldown, Min = 0.5, Max = 10, Rounding = 1 })
-FullCooldownSlider:OnChanged(function(v) Settings.FullServerCooldown = v; saveSettings() end)
+Tabs.Settings:Slider({
+    Title = "Full Server Retry (s)",
+    Step = 0.1,
+    Value = { Min = 0.5, Max = 10, Default = Settings.FullServerCooldown },
+    Callback = function(v) Settings.FullServerCooldown = v; saveSettings() end,
+})
 
-local AutoTeamToggle = Tabs.Settings:CreateToggle("AutoSelectTeam", { Title = "Auto Select Team", Default = Settings.AutoSelectTeam })
-AutoTeamToggle:OnChanged(function(v) Settings.AutoSelectTeam = v; saveSettings() end)
+Tabs.Settings:Toggle({
+    Title = "Auto Select Team",
+    Value = Settings.AutoSelectTeam,
+    Callback = function(v) Settings.AutoSelectTeam = v; saveSettings() end,
+})
 
-local TeamDropdown = Tabs.Settings:CreateDropdown("PreferredTeam", { Title = "Default Team", Values = { "Pirates", "Marines" }, Multi = false, Default = Settings.PreferredTeam or "Pirates" })
-TeamDropdown:OnChanged(function(v) Settings.PreferredTeam = v; saveSettings() end)
+Tabs.Settings:Dropdown({
+    Title = "Default Team",
+    Values = { "Pirates", "Marines" },
+    Value = Settings.PreferredTeam or "Pirates",
+    Multi = false,
+    Callback = function(v) Settings.PreferredTeam = v; saveSettings() end,
+})
 
-Tabs.Settings:CreateButton({ Title = "Select Team Now", Callback = function() ensureTeamSelected(Settings.PreferredTeam or "Pirates") end })
-local VisitedExpireSlider = Tabs.Settings:CreateSlider("VisitedExpireMinutes", {
+Tabs.Settings:Button({ Title = "Select Team Now", Callback = function() ensureTeamSelected(Settings.PreferredTeam or "Pirates") end })
+
+Tabs.Settings:Slider({
     Title = "Visited JobId Expire (min)",
-    Default = Settings.VisitedExpireMinutes,
-    Min = 2,
-    Max = 60,
-    Rounding = 0,
+    Step = 1,
+    Value = { Min = 2, Max = 60, Default = Settings.VisitedExpireMinutes },
+    Callback = function(v)
+        Settings.VisitedExpireMinutes = v
+        saveSettings()
+        pruneVisited(true)
+        if not isServerVisited(game.JobId) then
+            STATE.InOldServer, STATE.OldServerRefCount, STATE.OldServerNotified = false, nil, false
+        end
+    end,
 })
-VisitedExpireSlider:OnChanged(function(v)
-    Settings.VisitedExpireMinutes = v
-    saveSettings()
-    pruneVisited(true)
-    if not isServerVisited(game.JobId) then
-        STATE.InOldServer, STATE.OldServerRefCount, STATE.OldServerNotified = false, nil, false
-    end
-end)
-Tabs.Settings:CreateButton({
+
+Tabs.Settings:Button({
     Title = "Clear Visited Servers",
-    Description = "Auto-cleans expired JobIds every 30s",
+    Desc = "Auto-cleans expired JobIds every 30s",
     Callback = function()
         visitedServers = {}
         STATE.InOldServer, STATE.OldServerRefCount, STATE.OldServerNotified = false, nil, false
@@ -1755,33 +1921,43 @@ Tabs.Settings:CreateButton({
 })
 
 -- TAB 6: UI & ERROR
-local AutoDismissToggle = Tabs.UI:CreateToggle("AutoDismissError", { Title = "Auto Dismiss Error 772", Default = Settings.AutoDismissError })
-AutoDismissToggle:OnChanged(function(v) Settings.AutoDismissError = v; saveSettings() end)
-
-local DismissIntervalSlider = Tabs.UI:CreateSlider("DismissInterval", { Title = "Popup Check Interval (s)", Default = Settings.DismissInterval, Min = 0.1, Max = 2, Rounding = 2 })
-DismissIntervalSlider:OnChanged(function(v) Settings.DismissInterval = v; saveSettings() end)
-
-Tabs.UI:CreateButton({ Title = "Dismiss Error Now", Callback = function() dismissTeleportErrorPrompt(true) end })
-
-local ThemeDropdown = Tabs.UI:CreateDropdown("UITheme", {
-    Title = "Theme",
-    Values = { "Dark", "Darker", "Light", "Aqua", "Amethyst", "Rose" },
-    Multi = false,
-    Default = Settings.Theme or "Dark",
+Tabs.UI:Toggle({
+    Title = "Auto Dismiss Error 772",
+    Value = Settings.AutoDismissError,
+    Callback = function(v) Settings.AutoDismissError = v; saveSettings() end,
 })
-ThemeDropdown:OnChanged(function(v)
-    Settings.Theme = v; saveSettings()
-    pcall(function() Fluent:SetTheme(v) end)
-end)
 
-Tabs.UI:CreateButton({ Title = "Save Settings", Callback = function() saveSettings() end })
-Tabs.UI:CreateButton({ Title = "Unload Script", Callback = function() if getgenv()._BossHopperCleanup then getgenv()._BossHopperCleanup() end end })
+Tabs.UI:Slider({
+    Title = "Popup Check Interval (s)",
+    Step = 0.05,
+    Value = { Min = 0.1, Max = 2, Default = Settings.DismissInterval },
+    Callback = function(v) Settings.DismissInterval = v; saveSettings() end,
+})
+
+Tabs.UI:Button({ Title = "Dismiss Error Now", Callback = function() dismissTeleportErrorPrompt(true) end })
+
+Tabs.UI:Dropdown({
+    Title = "Theme",
+    Values = WINDUI_THEMES,
+    Value = activeTheme,
+    Multi = false,
+    Callback = function(v)
+        if WINDUI_THEME_SET[v] then
+            Settings.Theme = v
+            saveSettings()
+            pcall(function() WindUI:SetTheme(v) end)
+        end
+    end,
+})
+
+Tabs.UI:Button({ Title = "Save Settings", Callback = function() saveSettings() end })
+Tabs.UI:Button({ Title = "Unload Script", Callback = function() if getgenv()._BossHopperCleanup then getgenv()._BossHopperCleanup() end end })
 
 initializing = false
-Window:SelectTab(1)
+pcall(function() Window:SelectTab(1) end)
 
 -- ============================================================================
--- DYNAMIC ISLAND (TOP-CENTER STATUS + CLICK TO TOGGLE MENU)
+-- DYNAMIC ISLAND (MELLOWSI PALETTE • CLICK TO TOGGLE WINDOW)
 -- ============================================================================
 
 local toggleGui = Instance.new("ScreenGui")
@@ -1799,8 +1975,8 @@ islandBtn.Name = "DynamicIsland"
 islandBtn.AnchorPoint = Vector2.new(0.5, 0)
 islandBtn.Size = UDim2.fromOffset(260, 30)
 islandBtn.Position = UDim2.new(0.5, 0, 0, 8)
-islandBtn.BackgroundColor3 = Color3.fromRGB(12, 14, 20)
-islandBtn.BackgroundTransparency = 0.08
+islandBtn.BackgroundColor3 = Color3.fromHex("#1C1002")
+islandBtn.BackgroundTransparency = 0.06
 islandBtn.BorderSizePixel = 0
 islandBtn.AutoButtonColor = false
 islandBtn.Text = ""
@@ -1809,13 +1985,13 @@ islandBtn.Draggable = true
 islandBtn.Parent = toggleGui
 Instance.new("UICorner", islandBtn).CornerRadius = UDim.new(1, 0)
 local islandStroke = Instance.new("UIStroke")
-islandStroke.Color, islandStroke.Thickness = Color3.fromRGB(51, 65, 85), 1.2
+islandStroke.Color, islandStroke.Thickness = Color3.fromHex("#6B5A45"), 1.2
 islandStroke.Parent = islandBtn
 
 local islandDot = Instance.new("Frame")
 islandDot.Size = UDim2.fromOffset(10, 10)
 islandDot.Position = UDim2.new(0, 14, 0.5, -5)
-islandDot.BackgroundColor3 = Color3.fromRGB(52, 211, 153)
+islandDot.BackgroundColor3 = Color3.fromHex("#C9A24D")
 islandDot.BorderSizePixel = 0
 islandDot.Parent = islandBtn
 Instance.new("UICorner", islandDot).CornerRadius = UDim.new(1, 0)
@@ -1826,7 +2002,7 @@ islandText.Position = UDim2.fromOffset(32, 0)
 islandText.BackgroundTransparency = 1
 islandText.Font = Enum.Font.GothamMedium
 islandText.Text = "Ready"
-islandText.TextColor3 = Color3.fromRGB(241, 245, 249)
+islandText.TextColor3 = Color3.fromHex("#F5EBDD")
 islandText.TextSize = 12
 islandText.TextXAlignment = Enum.TextXAlignment.Left
 islandText.TextTruncate = Enum.TextTruncate.AtEnd
@@ -1839,7 +2015,7 @@ local function setIsland(text, color)
 end
 
 local islandClickConn = islandBtn.MouseButton1Click:Connect(function()
-    pcall(function() if Window.Minimize then Window:Minimize() end end)
+    pcall(function() if Window.Toggle then Window:Toggle() end end)
 end)
 
 -- ============================================================================
@@ -1858,7 +2034,7 @@ end)
 local unloadConns = {}
 local isCleaningUp = false
 
-local function cleanup(fromFluent)
+local function cleanup(fromWindUI)
     if isCleaningUp then return end
     isCleaningUp = true
     STATE.Running = false
@@ -1878,12 +2054,14 @@ local function cleanup(fromFluent)
     pcall(function() if toggleGui then toggleGui:Destroy() end end)
     toggleGui, islandBtn, islandDot, islandText = nil, nil, nil, nil
     destroyDuplicateGuis()
-    for _, g in ipairs(ownedFluentGuis) do
+    for _, g in ipairs(ownedUiGuis) do
         pcall(function() g:Destroy() end)
     end
-    if not fromFluent then
+    if not fromWindUI then
         pcall(function()
-            if Fluent and not Fluent.Unloaded then Fluent:Destroy() end
+            if Window and not Window.Destroyed and typeof(Window.Destroy) == "function" then
+                Window:Destroy()
+            end
         end)
     end
     if typeof(getgenv) == "function" and getgenv()._BossHopperRunId == RUN_ID then
@@ -1891,23 +2069,18 @@ local function cleanup(fromFluent)
     end
 end
 
--- Ensure closing/deleting the Fluent UI via X button also removes Dynamic Island & stops loops
+-- Ensure destroying the WindUI window via X button also removes Dynamic Island & stops loops
 pcall(function()
-    if Fluent and Fluent.OnUnload and typeof(Fluent.OnUnload.Connect) == "function" then
-        table.insert(unloadConns, Fluent.OnUnload:Connect(function() cleanup(true) end))
+    if Window and typeof(Window.OnDestroy) == "function" then
+        Window:OnDestroy(function() cleanup(true) end)
     end
 end)
-pcall(function()
-    if Fluent and Fluent.PostUnload and typeof(Fluent.PostUnload.Connect) == "function" then
-        table.insert(unloadConns, Fluent.PostUnload:Connect(function() cleanup(true) end))
-    end
-end)
-for _, g in ipairs(ownedFluentGuis) do
+if WindUI.ScreenGui then
     pcall(function()
-        table.insert(unloadConns, g.Destroying:Connect(function() cleanup(true) end))
+        table.insert(unloadConns, WindUI.ScreenGui.Destroying:Connect(function() cleanup(true) end))
     end)
     pcall(function()
-        table.insert(unloadConns, g.AncestryChanged:Connect(function(_, parent)
+        table.insert(unloadConns, WindUI.ScreenGui.AncestryChanged:Connect(function(_, parent)
             if not parent then cleanup(true) end
         end))
     end)
@@ -1973,12 +2146,12 @@ task.spawn(function()
     task.wait(0.8)
     if Settings.AutoPullLever and not Settings.MirageEsp then
         Settings.MirageEsp = true
-        pcall(function() MirageEspToggle:SetValue(true) end)
+        setToggleVal(MirageEspToggle, true)
     end
     pcall(updateMirageEsp)
     while STATE.Running do
         local ok, txt = pcall(runLeverDiagnostic)
-        if ok and txt then LeverDebugParagraph:SetValue(txt) end
+        if ok and txt then setParaText(LeverDebugParagraph, txt) end
         task.wait(5.0)
     end
 end)
@@ -2087,7 +2260,7 @@ task.spawn(function()
                         local prevName = CombatState.Target.Name
                         local prevHum = CombatState.Target:FindFirstChildOfClass("Humanoid")
                         if not CombatState.Target.Parent or (prevHum and prevHum.Health <= 0) then
-                            Fluent:Notify({ Title = "⚔️ Boss Killed!", Content = "Defeated: " .. tostring(prevName), Duration = 5 })
+                            notify("⚔️ Boss Killed!", "Defeated: " .. tostring(prevName), 5)
                         end
                         CombatState.Target, CombatState.TargetKey = nil, nil
                         if not LeverState.Active and not V4State.Active then setFloat(false) end
@@ -2109,7 +2282,7 @@ task.spawn(function()
         local nowUi = os.clock()
         if CombatState.Status ~= CombatState.LastUiStatus and (nowUi - CombatState.LastUiUpdate) >= 0.25 then
             CombatState.LastUiStatus, CombatState.LastUiUpdate = CombatState.Status, nowUi
-            FarmStatusParagraph:SetValue(CombatState.Status)
+            setParaText(FarmStatusParagraph, CombatState.Status)
         end
 
         local mode = Settings.FastAttackMode or "Smooth"
@@ -2139,11 +2312,11 @@ local function handleMirageDespawn(now)
     pcall(openDynexHopMenu)
 
     Settings.AutoHop = true
-    pcall(function() AutoHopToggle:SetValue(true) end)
+    setToggleVal(AutoHopToggle, true)
     saveSettings()
 
     LeverState.Status = "Mirage despawned • Hopping..."
-    Fluent:Notify({ Title = "🔄 Mirage Despawned", Content = "Stopped all actions & opened Hop Server.", Duration = 5 })
+    notify("🔄 Mirage Despawned", "Stopped all actions & opened Hop Server.", 5)
 
     local menu = findHopServerMenu()
     if not menu then
@@ -2188,11 +2361,7 @@ task.spawn(function()
                     LeverState.V4StatusText = v4Info
                     if not LeverState.NotifiedPullSuccess then
                         LeverState.NotifiedPullSuccess = true
-                        Fluent:Notify({
-                            Title = "✅ Lever Already Pulled!",
-                            Content = v4Info and ("V4 Status: " .. v4Info) or "Race V4 is unlocked!",
-                            Duration = 6,
-                        })
+                        notify("✅ Lever Already Pulled!", v4Info and ("V4 Status: " .. v4Info) or "Race V4 is unlocked!", 6)
                     end
                     stopMove()
                     pcall(clearMirageEsp)
@@ -2236,7 +2405,7 @@ task.spawn(function()
                     local pulled, msg = pullLeverNow()
                     if pulled and not LeverState.NotifiedPullSuccess then
                         LeverState.NotifiedPullSuccess = true
-                        Fluent:Notify({ Title = "✅ Pull Lever Success!", Content = "Pulled the lever in Temple of Time.", Duration = 6 })
+                        notify("✅ Pull Lever Success!", "Pulled the lever in Temple of Time.", 6)
                     end
                     LeverState.Status = pulled and "Lever Pulled!" or msg
                 else
@@ -2251,7 +2420,7 @@ task.spawn(function()
                         if gear and isNight then
                             if not LeverState.NotifiedGear then
                                 LeverState.NotifiedGear = true
-                                Fluent:Notify({ Title = "⚙️ Blue Gear Found!", Content = "Flying straight to Blue Gear.", Duration = 5 })
+                                notify("⚙️ Blue Gear Found!", "Flying straight to Blue Gear.", 5)
                             end
                             LeverState.Status = "Flying to Blue Gear..."
                             flyTo(gear.Position)
@@ -2293,7 +2462,7 @@ task.spawn(function()
         end
 
         LeverState.Active = active
-        LeverStatusParagraph:SetValue(LeverState.Status)
+        setParaText(LeverStatusParagraph, LeverState.Status)
         task.wait(0.6)
     end
 end)
@@ -2398,7 +2567,7 @@ task.spawn(function()
         end
 
         V4State.Active = doingV4
-        V4StatusParagraph:SetValue(V4State.Status)
+        setParaText(V4StatusParagraph, V4State.Status)
         task.wait(0.25)
     end
 end)
@@ -2414,7 +2583,7 @@ task.spawn(function()
                 if Settings.SelectedBosses[name] then table.insert(matched, name) end
             end
         end
-        CurrentServerParagraph:SetValue(#foundAll > 0 and ("Found: " .. table.concat(foundAll, ", ")) or "None")
+        setParaText(CurrentServerParagraph, #foundAll > 0 and ("Found: " .. table.concat(foundAll, ", ")) or "None")
 
         local hold = Settings.StopWhenBossFound and #matched > 0
         local waitGone = false
@@ -2425,7 +2594,7 @@ task.spawn(function()
             local key = table.concat(matched, "|")
             if key ~= STATE.LastFoundNotifyKey then
                 STATE.LastFoundNotifyKey = key
-                Fluent:Notify({ Title = "Target Found!", Content = "Holding server: " .. table.concat(matched, ", "), Duration = 5 })
+                notify("Target Found!", "Holding server: " .. table.concat(matched, ", "), 5)
             end
         else
             STATE.LastFoundNotifyKey = ""
@@ -2472,7 +2641,7 @@ task.spawn(function()
                 if Settings.SelectedBosses[name] and info and info.count then totalSel += info.count end
                 table.insert(lines, string.format("%s %s: %s", Settings.SelectedBosses[name] and "🟢" or "⚪", name, info and info.count ~= nil and tostring(info.count) or "-"))
             end
-            LiveCountsParagraph:SetValue(table.concat(lines, "\n"))
+            setParaText(LiveCountsParagraph, table.concat(lines, "\n"))
 
             local statusBase = string.format("Panel: %s\nErrors closed: %d | Last: %s", menu.Enabled and "Open" or "Hidden", STATE.DismissCount, STATE.LastHopText)
 
@@ -2484,24 +2653,24 @@ task.spawn(function()
                 if totalSel > prevRef or elapsed >= waitSecs then
                     STATE.InOldServer, STATE.OldServerRefCount, STATE.OldServerNotified = false, nil, false
                     if totalSel > prevRef then
-                        Fluent:Notify({ Title = "New Server Available", Content = "Resuming Auto Hop.", Duration = 3 })
+                        notify("New Server Available", "Resuming Auto Hop.", 3)
                     end
                 else
                     if not STATE.OldServerNotified then
                         STATE.OldServerNotified = true
-                        Fluent:Notify({ Title = "Old Server Detected", Content = string.format("Pausing %ds for a new server.", waitSecs), Duration = 4 })
+                        notify("Old Server Detected", string.format("Pausing %ds for a new server.", waitSecs), 4)
                     end
-                    StatusParagraph:SetValue(statusBase .. string.format("\nOld server • Waiting %.0fs", waitSecs - elapsed))
+                    setParaText(StatusParagraph, statusBase .. string.format("\nOld server • Waiting %.0fs", waitSecs - elapsed))
                 end
             end
 
             if hold then
                 STATE.InOldServer = false
-                StatusParagraph:SetValue(statusBase .. "\nHolding: " .. table.concat(matched, ", "))
+                setParaText(StatusParagraph, statusBase .. "\nHolding: " .. table.concat(matched, ", "))
             elseif waitGone then
-                StatusParagraph:SetValue(statusBase .. string.format("\nTarget gone • Waiting %.1fs", math.max(0, (Settings.AfterBossGoneDelay or 2) - (os.clock() - STATE.BossGoneAt))))
+                setParaText(StatusParagraph, statusBase .. string.format("\nTarget gone • Waiting %.1fs", math.max(0, (Settings.AfterBossGoneDelay or 2) - (os.clock() - STATE.BossGoneAt))))
             elseif Settings.StopWhenBossFound and waitInit then
-                StatusParagraph:SetValue(statusBase .. string.format("\nChecking server (%.1fs)...", math.max(0, (Settings.InitialCheckDelay or 3) - (os.clock() - STATE.StartTime))))
+                setParaText(StatusParagraph, statusBase .. string.format("\nChecking server (%.1fs)...", math.max(0, (Settings.InitialCheckDelay or 3) - (os.clock() - STATE.StartTime))))
             elseif STATE.InOldServer then
                 -- Waiting for new server
             elseif Settings.AutoHop then
@@ -2515,7 +2684,7 @@ task.spawn(function()
                             markServerVisited(game.JobId)
                             STATE.TeleportFailedMsg = nil
                             STATE.LastHopText = string.format("%s (%s)", info.name, tostring(info.count or "?"))
-                            StatusParagraph:SetValue(statusBase .. "\nHopping: " .. STATE.LastHopText)
+                            setParaText(StatusParagraph, statusBase .. "\nHopping: " .. STATE.LastHopText)
                             activateGuiButton(info.button)
                             hopped = true
                             break
@@ -2523,15 +2692,15 @@ task.spawn(function()
                     end
                 end
                 if not anySel then
-                    StatusParagraph:SetValue(statusBase .. "\nNo target selected")
+                    setParaText(StatusParagraph, statusBase .. "\nNo target selected")
                 elseif not hopped then
-                    StatusParagraph:SetValue(statusBase .. "\nWaiting for target (> 0)...")
+                    setParaText(StatusParagraph, statusBase .. "\nWaiting for target (> 0)...")
                 else
                     local waited, cd, fcd = 0, Settings.ClickCooldown or 3.5, Settings.FullServerCooldown or 2.0
                     while STATE.Running and Settings.AutoHop and waited < cd do
                         if STATE.TeleportFailedMsg then
                             STATE.TeleportFailedMsg = nil
-                            StatusParagraph:SetValue(statusBase .. string.format("\nServer full (772) • Retry in %.1fs", fcd))
+                            setParaText(StatusParagraph, statusBase .. string.format("\nServer full (772) • Retry in %.1fs", fcd))
                             task.wait(fcd)
                             break
                         end
@@ -2539,11 +2708,11 @@ task.spawn(function()
                     end
                 end
             else
-                StatusParagraph:SetValue(statusBase .. "\nAuto Hop: Off")
+                setParaText(StatusParagraph, statusBase .. "\nAuto Hop: Off")
             end
         else
-            LiveCountsParagraph:SetValue("Waiting for Hop Server panel...")
-            StatusParagraph:SetValue(string.format("Panel: Not found\nErrors closed: %d", STATE.DismissCount))
+            setParaText(LiveCountsParagraph, "Waiting for Hop Server panel...")
+            setParaText(StatusParagraph, string.format("Panel: Not found\nErrors closed: %d", STATE.DismissCount))
         end
 
         task.wait(Settings.ScanInterval or 0.5)
