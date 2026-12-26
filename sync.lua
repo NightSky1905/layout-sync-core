@@ -226,7 +226,7 @@ local function setSliderVal(s, v)
         elseif typeof(s.SetValue) == "function" then
             s:SetValue(v)
         end
-    end
+    end)
 end
 
 -- ============================================================================
