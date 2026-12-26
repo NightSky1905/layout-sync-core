@@ -225,11 +225,13 @@ local RACE_DOORS = {
     Mink = Vector3.new(29020.66, 14889.427, -379.268),
 }
 
+local DEFAULT_DYNEX_LOADER = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/dnhatdz/Dynexhub/refs/heads/main/loader.lua"))()'
+
 local DEFAULT_SETTINGS = {
     SelectedBosses = { ["Dough King"] = true },
     AutoHop = false,
     AutoOpenDynex = true,
-    DynexScriptUrl = "",
+    DynexScriptUrl = DEFAULT_DYNEX_LOADER,
     OpenRetryCooldown = 8.0,
     RequireMinCount = true,
     MinCount = 1,
@@ -309,6 +311,10 @@ local function loadSettings()
                 cfg[k] = v
             end
         end
+    end
+
+    if type(cfg.DynexScriptUrl) ~= "string" or cfg.DynexScriptUrl:match("^%s*$") then
+        cfg.DynexScriptUrl = DEFAULT_DYNEX_LOADER
     end
 
     -- Migrate old Vietnamese mode names cleanly
@@ -826,7 +832,8 @@ end
 
 local function openDynexHopMenu()
     if ensureDynexPanelOpen() then return true end
-    local url = (Settings.DynexScriptUrl or ""):match("^%s*(.-)%s*$")
+    local url = tostring(Settings.DynexScriptUrl or ""):match("^%s*(.-)%s*$")
+    if url == "" then url = DEFAULT_DYNEX_LOADER end
     local extracted = url:match([["(https?://[^"]+)"]]) or url:match([['(https?://[^']+)']]) or url:match("(https?://%S+)")
     if not extracted then return false end
     local okG, code = pcall(function() return game:HttpGetAsync(extracted) end)
@@ -836,7 +843,14 @@ local function openDynexHopMenu()
     if not okG or type(code) ~= "string" or code == "" then return false end
     local fn = loadstring(code)
     if not fn then return false end
-    task.spawn(function() pcall(fn) end)
+    task.spawn(function()
+        pcall(fn)
+        local t0 = os.clock()
+        while STATE.Running and (os.clock() - t0) < 8 do
+            if ensureDynexPanelOpen() then return end
+            task.wait(0.35)
+        end
+    end)
     return true
 end
 
@@ -1467,7 +1481,15 @@ Tabs.Main:CreateButton({
     Title = "Hop Now",
     Callback = function()
         local menu = findHopServerMenu()
-        if not menu then return end
+        if not menu then
+            openDynexHopMenu()
+            local t0 = os.clock()
+            while STATE.Running and not menu and (os.clock() - t0) < 6 do
+                task.wait(0.25)
+                menu = findHopServerMenu()
+            end
+            if not menu then return end
+        end
         local rows = scanBossRows(menu)
         local minC = Settings.RequireMinCount and Settings.MinCount or 0
         for _, name in ipairs(BOSS_LIST) do
@@ -2033,7 +2055,7 @@ local function handleMirageDespawn(now)
     pcall(clearMirageEsp)
     pcall(setFloat, false)
     markServerVisited(game.JobId)
-    pcall(ensureDynexPanelOpen)
+    pcall(openDynexHopMenu)
 
     Settings.AutoHop = true
     pcall(function() AutoHopToggle:SetValue(true) end)
@@ -2043,6 +2065,14 @@ local function handleMirageDespawn(now)
     Fluent:Notify({ Title = "🔄 Mirage Despawned", Content = "Stopped all actions & opened Hop Server.", Duration = 5 })
 
     local menu = findHopServerMenu()
+    if not menu then
+        local t0 = os.clock()
+        while STATE.Running and not menu and (os.clock() - t0) < 6 do
+            task.wait(0.25)
+            pcall(ensureDynexPanelOpen)
+            menu = findHopServerMenu()
+        end
+    end
     if menu then
         local rows = scanBossRows(menu)
         local minC = Settings.RequireMinCount and Settings.MinCount or 0
