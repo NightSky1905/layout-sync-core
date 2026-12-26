@@ -25,7 +25,6 @@ end
 
 local CONFIG_FILE = "boss_hopper_settings.json"
 local VISITED_FILE = "boss_hopper_visited.json"
-local VISITED_MAX_AGE = 1800
 local VISITED_MAX_ITEMS = 50
 
 -- Single-instance lock (prevents duplicate UI/loops on concurrent auto-execute or re-execute)
@@ -239,6 +238,7 @@ local DEFAULT_SETTINGS = {
     ClickCooldown = 3.5,
     FullServerCooldown = 2.0,
     OldServerWaitSeconds = 25,
+    VisitedExpireMinutes = 10,
     AutoDismissError = true,
     DismissInterval = 0.25,
     StopWhenBossFound = true,
@@ -333,7 +333,11 @@ local function saveSettings()
     if ok and enc then pcall(writefile, CONFIG_FILE, enc) end
 end
 
--- Visited server cache (JobId)
+-- Visited server cache (JobId) with auto-expiry for boss respawns
+local function getVisitedMaxAge()
+    return math.max(60, (tonumber(Settings.VisitedExpireMinutes) or 10) * 60)
+end
+
 local function loadVisited()
     local list = {}
     if typeof(isfile) == "function" and typeof(readfile) == "function" then
@@ -344,8 +348,9 @@ local function loadVisited()
                 local okD, dec = pcall(function() return HttpService:JSONDecode(raw) end)
                 if okD and type(dec) == "table" then
                     local now = os.time()
+                    local maxAge = getVisitedMaxAge()
                     for jid, ts in pairs(dec) do
-                        if type(jid) == "string" and type(ts) == "number" and (now - ts) < VISITED_MAX_AGE then
+                        if type(jid) == "string" and type(ts) == "number" and (now - ts) < maxAge then
                             list[jid] = ts
                         end
                     end
@@ -360,30 +365,51 @@ local visitedServers = loadVisited()
 
 local function saveVisited()
     if typeof(writefile) ~= "function" then return end
+    local ok, enc = pcall(function() return HttpService:JSONEncode(visitedServers) end)
+    if ok and enc then pcall(writefile, VISITED_FILE, enc) end
+end
+
+local function pruneVisited(writeIfChanged)
+    local now = os.time()
+    local maxAge = getVisitedMaxAge()
+    local changed = false
     local arr = {}
     for jid, ts in pairs(visitedServers) do
-        table.insert(arr, { id = jid, ts = ts })
+        if type(jid) ~= "string" or type(ts) ~= "number" or (now - ts) >= maxAge then
+            visitedServers[jid] = nil
+            changed = true
+        else
+            table.insert(arr, { id = jid, ts = ts })
+        end
     end
     if #arr > VISITED_MAX_ITEMS then
         table.sort(arr, function(a, b) return a.ts > b.ts end)
         local trimmed = {}
         for i = 1, VISITED_MAX_ITEMS do trimmed[arr[i].id] = arr[i].ts end
         visitedServers = trimmed
+        changed = true
     end
-    local ok, enc = pcall(function() return HttpService:JSONEncode(visitedServers) end)
-    if ok and enc then pcall(writefile, VISITED_FILE, enc) end
+    if changed and writeIfChanged then
+        saveVisited()
+    end
+    return changed
 end
 
 local function isServerVisited(jid)
+    pruneVisited(false)
     local ts = (type(jid) == "string" and jid ~= "") and visitedServers[jid] or nil
-    return ts ~= nil and (os.time() - ts) < VISITED_MAX_AGE
+    return ts ~= nil and (os.time() - ts) < getVisitedMaxAge()
 end
 
 local function markServerVisited(jid)
     if type(jid) ~= "string" or jid == "" then return end
     visitedServers[jid] = os.time()
+    pruneVisited(false)
     saveVisited()
 end
+
+-- Clean expired entries on startup immediately using the loaded TTL
+pruneVisited(true)
 
 -- ============================================================================
 -- RUNTIME STATE
@@ -405,6 +431,7 @@ local STATE = {
     OldServerRefCount = nil,
     OldServerSince = os.clock(),
     OldServerNotified = false,
+    LastPruneTime = os.clock(),
 }
 
 local CombatState = {
@@ -1702,8 +1729,24 @@ local TeamDropdown = Tabs.Settings:CreateDropdown("PreferredTeam", { Title = "De
 TeamDropdown:OnChanged(function(v) Settings.PreferredTeam = v; saveSettings() end)
 
 Tabs.Settings:CreateButton({ Title = "Select Team Now", Callback = function() ensureTeamSelected(Settings.PreferredTeam or "Pirates") end })
+local VisitedExpireSlider = Tabs.Settings:CreateSlider("VisitedExpireMinutes", {
+    Title = "Visited JobId Expire (min)",
+    Default = Settings.VisitedExpireMinutes,
+    Min = 2,
+    Max = 60,
+    Rounding = 0,
+})
+VisitedExpireSlider:OnChanged(function(v)
+    Settings.VisitedExpireMinutes = v
+    saveSettings()
+    pruneVisited(true)
+    if not isServerVisited(game.JobId) then
+        STATE.InOldServer, STATE.OldServerRefCount, STATE.OldServerNotified = false, nil, false
+    end
+end)
 Tabs.Settings:CreateButton({
     Title = "Clear Visited Servers",
+    Description = "Auto-cleans expired JobIds every 30s",
     Callback = function()
         visitedServers = {}
         STATE.InOldServer, STATE.OldServerRefCount, STATE.OldServerNotified = false, nil, false
@@ -2399,6 +2442,14 @@ task.spawn(function()
         local pauseHop = hold or waitGone or (Settings.StopWhenBossFound and waitInit)
         local menu = findHopServerMenu()
         local now = os.clock()
+
+        if (now - (STATE.LastPruneTime or 0)) >= 30 then
+            STATE.LastPruneTime = now
+            pruneVisited(true)
+            if STATE.InOldServer and not isServerVisited(game.JobId) then
+                STATE.InOldServer, STATE.OldServerRefCount, STATE.OldServerNotified = false, nil, false
+            end
+        end
 
         if (Settings.AutoHop or (Settings.AutoPullLever and Settings.SelectedBosses["Mirage"])) and not pauseHop then
             if not menu and Settings.AutoOpenDynex and (now - STATE.LastOpenAttempt) >= (Settings.OpenRetryCooldown or 8.0) then
