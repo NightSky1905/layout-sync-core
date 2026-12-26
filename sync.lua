@@ -311,6 +311,7 @@ local DEFAULT_SETTINGS = {
     InitialCheckDelay = 3.0,
     AfterBossGoneDelay = 2.0,
     AutoFarmBoss = true,
+    AutoRaceV3V4Boss = true,
     WeaponType = "Melee",
     FastAttackMode = "Smooth",
     TweenSpeed = 240,
@@ -1386,6 +1387,13 @@ local function isTrialActive()
     return timer and timer.Visible == true
 end
 
+local lastV3ActivateAt, lastV4ActivateAt = 0, 0
+local function activateRaceV3()
+    local rem = ReplicatedStorage:FindFirstChild("Remotes")
+    local commE = rem and rem:FindFirstChild("CommE")
+    if commE then pcall(function() commE:FireServer("ActivateAbility") end) end
+end
+
 local function activateRaceAwakening()
     local c = LocalPlayer.Character
     if not c then return end
@@ -1396,6 +1404,18 @@ local function activateRaceAwakening()
         local awk = (bp and bp:FindFirstChild("Awakening")) or c:FindFirstChild("Awakening")
         local rf = awk and awk:FindFirstChild("RemoteFunction")
         if rf then pcall(function() rf:InvokeServer({ true }) end) end
+    end
+end
+
+local function activateRaceV3V4ForCombat()
+    local now = os.clock()
+    if (now - lastV3ActivateAt) >= 5.0 then
+        lastV3ActivateAt = now
+        activateRaceV3()
+    end
+    if (now - lastV4ActivateAt) >= 2.0 then
+        lastV4ActivateAt = now
+        activateRaceAwakening()
     end
 end
 
@@ -1667,6 +1687,12 @@ Tabs.Combat:Toggle({
         end
         saveSettings()
     end,
+})
+
+Tabs.Combat:Toggle({
+    Title = "Auto V3/V4 On Boss",
+    Value = Settings.AutoRaceV3V4Boss,
+    Callback = function(v) Settings.AutoRaceV3V4Boss = v; saveSettings() end,
 })
 
 Tabs.Combat:Dropdown({
@@ -2380,6 +2406,9 @@ task.spawn(function()
                             elseif isLive then
                                 CombatState.Status = string.format("Attacking %s (%d%%)", m.Name, hpPct)
                                 pcall(doFastAttack, m)
+                                if Settings.AutoRaceV3V4Boss then
+                                    pcall(activateRaceV3V4ForCombat)
+                                end
                             else
                                 CombatState.Status = string.format("Approaching %s...", m.Name)
                             end
