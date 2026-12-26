@@ -1,0 +1,2371 @@
+-- Boss Hopper & Auto V4 (English) — Fluent Renewed UI
+-- Clean, modular, auto-saved config, zero-jitter Heartbeat flight, safe Fast Attack
+
+if not game:IsLoaded() then
+    game.Loaded:Wait()
+end
+
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+local GuiService = game:GetService("GuiService")
+local HttpService = game:GetService("HttpService")
+local Lighting = game:GetService("Lighting")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TeleportService = game:GetService("TeleportService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local VirtualUser = game:GetService("VirtualUser")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then
+    Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+    LocalPlayer = Players.LocalPlayer
+end
+
+local CONFIG_FILE = "boss_hopper_settings.json"
+local VISITED_FILE = "boss_hopper_visited.json"
+local VISITED_MAX_AGE = 1800
+local VISITED_MAX_ITEMS = 50
+
+local function normalizeTeamName(v)
+    if type(v) ~= "string" then return nil end
+    local l = string.lower(v:match("^%s*(.-)%s*$"))
+    if l == "pirates" or l == "pirate" then return "Pirates" end
+    if l == "marines" or l == "marine" then return "Marines" end
+    return nil
+end
+
+local function getExternalConfig()
+    if typeof(getgenv) ~= "function" then return nil end
+    local env = getgenv()
+    local ext = {}
+    local hasAny = false
+
+    local function mergeFrom(tbl)
+        if type(tbl) ~= "table" then return end
+        for k, v in pairs(tbl) do
+            ext[k] = v
+            hasAny = true
+        end
+    end
+
+    if type(env.Team) == "string" then
+        ext.Team = env.Team
+        hasAny = true
+    end
+    mergeFrom(env.Config)
+    mergeFrom(env.BossHopperConfig)
+
+    return hasAny and ext or nil
+end
+
+-- Early auto-select team before waiting for world objects
+do
+    local teamToJoin = "Pirates"
+    if typeof(isfile) == "function" and typeof(readfile) == "function" then
+        local okE, exists = pcall(isfile, CONFIG_FILE)
+        if okE and exists then
+            local okR, raw = pcall(readfile, CONFIG_FILE)
+            if okR and type(raw) == "string" and raw ~= "" then
+                local okD, dec = pcall(function() return HttpService:JSONDecode(raw) end)
+                if okD and type(dec) == "table" then
+                    if dec.AutoSelectTeam == false then
+                        teamToJoin = nil
+                    else
+                        local savedTeam = normalizeTeamName(dec.PreferredTeam or dec.Team)
+                        if savedTeam then teamToJoin = savedTeam end
+                    end
+                end
+            end
+        end
+    end
+    local extCfg = getExternalConfig()
+    if extCfg then
+        if extCfg.AutoSelectTeam == false then
+            teamToJoin = nil
+        else
+            local extTeam = normalizeTeamName(extCfg.Team or extCfg.PreferredTeam)
+            if extTeam then teamToJoin = extTeam end
+        end
+    end
+    if teamToJoin and not LocalPlayer.Team then
+        local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        local minimal = pg and pg:FindFirstChild("Main (minimal)")
+        local tBtn = minimal
+            and minimal:FindFirstChild("ChooseTeam")
+            and minimal.ChooseTeam:FindFirstChild("Container")
+            and minimal.ChooseTeam.Container:FindFirstChild(teamToJoin)
+            and minimal.ChooseTeam.Container[teamToJoin]:FindFirstChild("Frame")
+            and minimal.ChooseTeam.Container[teamToJoin].Frame:FindFirstChild("TextButton")
+        if tBtn and typeof(firesignal) == "function" then
+            pcall(firesignal, tBtn.Activated)
+            pcall(firesignal, tBtn.MouseButton1Click)
+        end
+        local commF = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommF_")
+        if commF then
+            pcall(function() commF:InvokeServer("SetTeam", teamToJoin) end)
+            pcall(function() commF:InvokeServer("SetTeam2", teamToJoin) end)
+        end
+    end
+end
+
+-- Wait briefly for Workspace.Enemies when auto-executing into a new server
+do
+    local t0 = os.clock()
+    while not Workspace:FindFirstChild("Enemies") and (os.clock() - t0) < 15 do
+        task.wait(0.25)
+    end
+end
+
+-- Clean up previous instance on re-execute
+if typeof(getgenv) == "function" and typeof(getgenv()._BossHopperCleanup) == "function" then
+    pcall(getgenv()._BossHopperCleanup)
+end
+do
+    local okHui, hui = pcall(gethui)
+    for _, root in ipairs(okHui and hui and { hui, CoreGui } or { CoreGui }) do
+        for _, name in ipairs({ "BossHopperGui", "BossHopperToggleGui", "Obsidian" }) do
+            local old = root:FindFirstChild(name)
+            if old then pcall(function() old:Destroy() end) end
+        end
+    end
+end
+
+-- Load Fluent Renewed UI (MIT License)
+local Fluent
+do
+    local url = "https://github.com/ActualMasterOogway/Fluent-Renewed/releases/latest/download/Fluent.luau"
+    local ok, src = pcall(function() return game:HttpGetAsync(url) end)
+    if not ok or type(src) ~= "string" or src == "" then
+        src = game:HttpGet(url)
+    end
+    Fluent = loadstring(src)()
+end
+
+-- ============================================================================
+-- CONSTANTS & SETTINGS
+-- ============================================================================
+
+local BOSS_LIST = {
+    "Fullmoon",
+    "Mirage",
+    "Rip_indra",
+    "Dough King",
+    "Darkbeard",
+    "Cursed Captain",
+    "Tyrant Of the Sky",
+    "Cake Prince",
+    "Cake Queen",
+    "Elite Hunter",
+    "Raid Castle",
+    "Near4Hours",
+}
+
+local BOSS_NAME_PATTERNS = {
+    ["Rip_indra"] = { "rip_indra true form", "rip_indra" },
+    ["Dough King"] = { "dough king" },
+    ["Darkbeard"] = { "darkbeard" },
+    ["Cursed Captain"] = { "cursed captain" },
+    ["Tyrant Of the Sky"] = { "tyrant of the skies", "tyrant of the sky" },
+    ["Cake Prince"] = { "cake prince" },
+    ["Cake Queen"] = { "cake queen" },
+    ["Elite Hunter"] = { "diablo", "deandre", "urban" },
+}
+
+local FULL_MOON_TEXTURE_ID = "9709149431"
+
+local SEA3_PORTALS = {
+    { name = "Castle", pos = Vector3.new(-5085.24, 314.55, -3156.2) },
+    { name = "Mansion", pos = Vector3.new(-12463.6, 374.91, -7550.23) },
+    { name = "Hydra", pos = Vector3.new(5661.53, 1013.36, -334.96) },
+    { name = "Tiki", pos = Vector3.new(-16218, 9, 445) },
+}
+
+local MIRROR_PORTAL_POS = Vector3.new(-2151.8, 149.3, -12404.9)
+local MIRROR_PORTAL_ALT = Vector3.new(-2168, 84, -12397)
+
+local TEMPLE_ENTRANCE_POS = Vector3.new(28283, 14897, 105)
+local TEMPLE_INSIDE_POS = Vector3.new(28610, 14897, 106)
+local GREAT_TREE_POS = Vector3.new(2956, 2282, -7216)
+local LEVER_POS = Vector3.new(28575, 14937, 72)
+local CLOCK_POS = Vector3.new(29552, 15069, -86)
+local ANCIENT_ONE_POS = Vector3.new(28982, 14888, -120)
+
+local RACE_DOORS = {
+    Fishman = Vector3.new(28224.057, 14889.427, -210.587),
+    Human = Vector3.new(29237.295, 14889.427, -206.95),
+    Cyborg = Vector3.new(28492, 14901, -426),
+    Skypiea = Vector3.new(28967.408, 14918.075, 234.312),
+    Ghoul = Vector3.new(28672.721, 14889.128, 454.596),
+    Mink = Vector3.new(29020.66, 14889.427, -379.268),
+}
+
+local DEFAULT_SETTINGS = {
+    SelectedBosses = { ["Dough King"] = true },
+    AutoHop = false,
+    AutoOpenDynex = true,
+    DynexScriptUrl = "",
+    OpenRetryCooldown = 8.0,
+    RequireMinCount = true,
+    MinCount = 1,
+    ScanInterval = 0.5,
+    ClickCooldown = 3.5,
+    FullServerCooldown = 2.0,
+    OldServerWaitSeconds = 25,
+    AutoDismissError = true,
+    DismissInterval = 0.25,
+    StopWhenBossFound = true,
+    FullMoonHoldStart = 15,
+    InitialCheckDelay = 3.0,
+    AfterBossGoneDelay = 2.0,
+    AutoFarmBoss = true,
+    WeaponType = "Melee",
+    FastAttackMode = "Smooth",
+    TweenSpeed = 240,
+    HoverHeight = 20,
+    AttackDelay = 0.09,
+    AutoPullLever = false,
+    AutoTeleportMirage = false,
+    MirageEsp = false,
+    AutoFinishTrial = false,
+    AutoChooseGear = false,
+    AutoTrainGear = false,
+    AutoActivateRace = false,
+    AutoSelectTeam = true,
+    PreferredTeam = "Pirates",
+    Theme = "Dark",
+}
+
+local function deepCopy(t)
+    local out = {}
+    for k, v in pairs(t) do
+        out[k] = type(v) == "table" and deepCopy(v) or v
+    end
+    return out
+end
+
+local function loadSettings()
+    local cfg = deepCopy(DEFAULT_SETTINGS)
+    if typeof(isfile) == "function" and typeof(readfile) == "function" then
+        local okE, exists = pcall(isfile, CONFIG_FILE)
+        if okE and exists then
+            local okR, raw = pcall(readfile, CONFIG_FILE)
+            if okR and type(raw) == "string" and raw ~= "" then
+                local okD, dec = pcall(function() return HttpService:JSONDecode(raw) end)
+                if okD and type(dec) == "table" then
+                    for k, v in pairs(dec) do
+                        if k == "SelectedBosses" and type(v) == "table" then
+                            cfg.SelectedBosses = {}
+                            for bk, bv in pairs(v) do
+                                cfg.SelectedBosses[bk] = bv == true
+                            end
+                        elseif cfg[k] ~= nil then
+                            cfg[k] = v
+                        end
+                    end
+                end
+            end
+        end
+    end
+    -- Apply external loader config (getgenv().Config / getgenv().BossHopperConfig / getgenv().Team)
+    local extCfg = getExternalConfig()
+    if extCfg then
+        local extTeam = normalizeTeamName(extCfg.Team or extCfg.PreferredTeam)
+        if extTeam then cfg.PreferredTeam = extTeam end
+        for k, v in pairs(extCfg) do
+            if k == "Team" or k == "PreferredTeam" then
+                -- handled above
+            elseif k == "SelectedBosses" and type(v) == "table" then
+                cfg.SelectedBosses = {}
+                for bk, bv in pairs(v) do
+                    cfg.SelectedBosses[bk] = bv == true
+                end
+            elseif cfg[k] ~= nil then
+                cfg[k] = v
+            end
+        end
+    end
+
+    -- Migrate old Vietnamese mode names cleanly
+    if cfg.FastAttackMode == "Siêu mượt" then cfg.FastAttackMode = "Smooth"
+    elseif cfg.FastAttackMode == "Cân bằng" then cfg.FastAttackMode = "Balanced"
+    elseif cfg.FastAttackMode == "Tối đa" then cfg.FastAttackMode = "Max" end
+    return cfg
+end
+
+local Settings = loadSettings()
+local initializing = true
+
+local function saveSettings()
+    if initializing or typeof(writefile) ~= "function" then return end
+    local ok, enc = pcall(function() return HttpService:JSONEncode(Settings) end)
+    if ok and enc then pcall(writefile, CONFIG_FILE, enc) end
+end
+
+-- Visited server cache (JobId)
+local function loadVisited()
+    local list = {}
+    if typeof(isfile) == "function" and typeof(readfile) == "function" then
+        local okE, exists = pcall(isfile, VISITED_FILE)
+        if okE and exists then
+            local okR, raw = pcall(readfile, VISITED_FILE)
+            if okR and type(raw) == "string" and raw ~= "" then
+                local okD, dec = pcall(function() return HttpService:JSONDecode(raw) end)
+                if okD and type(dec) == "table" then
+                    local now = os.time()
+                    for jid, ts in pairs(dec) do
+                        if type(jid) == "string" and type(ts) == "number" and (now - ts) < VISITED_MAX_AGE then
+                            list[jid] = ts
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return list
+end
+
+local visitedServers = loadVisited()
+
+local function saveVisited()
+    if typeof(writefile) ~= "function" then return end
+    local arr = {}
+    for jid, ts in pairs(visitedServers) do
+        table.insert(arr, { id = jid, ts = ts })
+    end
+    if #arr > VISITED_MAX_ITEMS then
+        table.sort(arr, function(a, b) return a.ts > b.ts end)
+        local trimmed = {}
+        for i = 1, VISITED_MAX_ITEMS do trimmed[arr[i].id] = arr[i].ts end
+        visitedServers = trimmed
+    end
+    local ok, enc = pcall(function() return HttpService:JSONEncode(visitedServers) end)
+    if ok and enc then pcall(writefile, VISITED_FILE, enc) end
+end
+
+local function isServerVisited(jid)
+    local ts = (type(jid) == "string" and jid ~= "") and visitedServers[jid] or nil
+    return ts ~= nil and (os.time() - ts) < VISITED_MAX_AGE
+end
+
+local function markServerVisited(jid)
+    if type(jid) ~= "string" or jid == "" then return end
+    visitedServers[jid] = os.time()
+    saveVisited()
+end
+
+-- ============================================================================
+-- RUNTIME STATE
+-- ============================================================================
+
+local STATE = {
+    Running = true,
+    StartTime = os.clock(),
+    TeleportFailedMsg = nil,
+    LastDismissTime = 0,
+    DismissCount = 0,
+    LastHopText = "None",
+    LastOpenAttempt = 0,
+    LastPanelOpenTry = 0,
+    LastFoundNotifyKey = "",
+    WasHoldingBoss = false,
+    BossGoneAt = nil,
+    InOldServer = isServerVisited(game.JobId),
+    OldServerRefCount = nil,
+    OldServerSince = os.clock(),
+    OldServerNotified = false,
+}
+
+local CombatState = {
+    Target = nil,
+    TargetKey = nil,
+    Flying = false,
+    AllowTouch = false,
+    MoveTarget = nil,
+    MoveSpeed = 240,
+    SteppedConn = nil,
+    HeartbeatConn = nil,
+    LastBusoCheck = 0,
+    LastPortalTry = 0,
+    LastActivate = 0,
+    LastAttackErr = 0,
+    LastUiStatus = "",
+    LastUiUpdate = 0,
+    Status = "Idle",
+}
+
+local LeverState = {
+    Status = "Off",
+    DebugText = "🔴 Checking...",
+    Active = false,
+    LastLookMoon = 0,
+    LastStepTime = 0,
+    LastPortalUse = nil,
+    HadMirage = false,
+    MirageGoneAt = nil,
+    DespawnHopTriggered = false,
+    NotifiedGear = false,
+    NotifiedPullSuccess = false,
+}
+
+local V4State = {
+    Status = "Idle",
+    Active = false,
+    LastClockTry = 0,
+    LastBuyTry = 0,
+    LastAwakenTry = 0,
+}
+
+local EspState = {
+    MiragePart = nil, MirageLabel = nil,
+    GearPart = nil, GearLabel = nil,
+}
+
+-- ============================================================================
+-- HELPERS
+-- ============================================================================
+
+local function normalize(str)
+    if type(str) ~= "string" then return "" end
+    return string.lower(str:gsub("<[^>]+>", "")):gsub("_", " "):gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
+end
+
+local function getUiRoots()
+    local roots = {}
+    if typeof(gethui) == "function" then
+        local ok, hui = pcall(gethui)
+        if ok and hui then table.insert(roots, hui) end
+    end
+    table.insert(roots, CoreGui)
+    local pg = LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if pg then table.insert(roots, pg) end
+    return roots
+end
+
+local function getCharRootHum()
+    local c = LocalPlayer.Character
+    if not c then return nil, nil, nil end
+    return c, c:FindFirstChild("HumanoidRootPart"), c:FindFirstChildOfClass("Humanoid")
+end
+
+local function getModelPos(model)
+    if not model then return nil end
+    local r = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Head") or model.PrimaryPart
+    if r then return r.Position end
+    local ok, cf = pcall(function() return model:GetPivot() end)
+    return (ok and cf) and cf.Position or nil
+end
+
+local function isAliveBossModel(inst)
+    if not inst or not inst:IsA("Model") then return false end
+    local hum = inst:FindFirstChildOfClass("Humanoid")
+    return not hum or hum.Health > 0
+end
+
+local function invokeCommF(...)
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    local commF = remotes and remotes:FindFirstChild("CommF_")
+    if not commF then return false, "CommF_ missing" end
+    local args = { ... }
+    return pcall(function() return commF:InvokeServer(table.unpack(args)) end)
+end
+
+local function activateGuiButton(btn)
+    if not btn then return false end
+    if typeof(firesignal) == "function" and btn:IsA("GuiButton") then
+        local ok = pcall(firesignal, btn.MouseButton1Click)
+        if ok then return true end
+    end
+    if typeof(getconnections) == "function" and btn:IsA("GuiButton") then
+        local ok, conns = pcall(getconnections, btn.MouseButton1Click)
+        if ok and type(conns) == "table" and #conns > 0 then
+            for _, c in ipairs(conns) do
+                pcall(function()
+                    if c.Fire then c:Fire() elseif c.Function then c.Function() end
+                end)
+            end
+            return true
+        end
+    end
+    local pos, size = btn.AbsolutePosition, btn.AbsoluteSize
+    local inset = GuiService:GetGuiInset()
+    local x, y = pos.X + size.X * 0.5, pos.Y + size.Y * 0.5 + inset.Y
+    VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1)
+    task.wait(0.05)
+    VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 1)
+    return true
+end
+
+local function ensureTeamSelected(teamName)
+    teamName = (teamName == "Marines") and "Marines" or "Pirates"
+    if LocalPlayer.Team then return true end
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    local minimal = pg and pg:FindFirstChild("Main (minimal)")
+    local btn = minimal
+        and minimal:FindFirstChild("ChooseTeam")
+        and minimal.ChooseTeam:FindFirstChild("Container")
+        and minimal.ChooseTeam.Container:FindFirstChild(teamName)
+        and minimal.ChooseTeam.Container[teamName]:FindFirstChild("Frame")
+        and minimal.ChooseTeam.Container[teamName].Frame:FindFirstChild("TextButton")
+    if btn then
+        if typeof(firesignal) == "function" then
+            pcall(firesignal, btn.Activated)
+            pcall(firesignal, btn.MouseButton1Click)
+        end
+        pcall(activateGuiButton, btn)
+    end
+    invokeCommF("SetTeam", teamName)
+    invokeCommF("SetTeam2", teamName)
+    return LocalPlayer.Team ~= nil
+end
+
+-- ============================================================================
+-- UNIFIED ZERO-JITTER HEARTBEAT MOVEMENT & PORTALS
+-- ============================================================================
+
+local function stopMove()
+    CombatState.MoveTarget = nil
+end
+
+local function setFloat(on)
+    local c, r, h = getCharRootHum()
+    if not r then
+        CombatState.Flying = on
+        return
+    end
+    local bv = r:FindFirstChild("BH_Float")
+    local bg = r:FindFirstChild("BH_Gyro")
+    if bg then bg:Destroy() end
+    if on then
+        if h then h.Sit = false; h.PlatformStand = false end
+        if not bv then
+            bv = Instance.new("BodyVelocity")
+            bv.Name = "BH_Float"
+            bv.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+            bv.Velocity = Vector3.zero
+            bv.P = 1e4
+            bv.Parent = r
+        end
+        r.AssemblyLinearVelocity = Vector3.zero
+        r.AssemblyAngularVelocity = Vector3.zero
+    else
+        stopMove()
+        if bv then bv:Destroy() end
+        if c then
+            for _, p in ipairs(c:GetDescendants()) do
+                if p:IsA("BasePart") then p.CanCollide = true; p.CanTouch = true end
+            end
+        end
+    end
+    CombatState.Flying = on
+end
+
+local function tryUseBestPortalFor(targetPos)
+    local _, r, h = getCharRootHum()
+    if not r or not h or h.Health <= 0 then return false end
+    local now = os.clock()
+    if LeverState.LastPortalUse and (now - LeverState.LastPortalUse) < 10 then return false end
+
+    local directDist = (r.Position - targetPos).Magnitude
+    local bestPortal, bestDist = nil, directDist
+    for _, p in ipairs(SEA3_PORTALS) do
+        local d = (p.pos - targetPos).Magnitude
+        if d + 600 < bestDist then
+            bestDist, bestPortal = d, p
+        end
+    end
+    if not bestPortal then return false end
+
+    LeverState.LastPortalUse = now
+    invokeCommF("requestEntrance", bestPortal.pos)
+    task.wait(0.45)
+    local _, r2 = getCharRootHum()
+    if r2 and (r2.Position - targetPos).Magnitude + 300 < directDist then
+        stopMove()
+        return true, bestPortal.name
+    end
+    return false
+end
+
+local function flyTo(targetPos, speedOverride)
+    local _, r, h = getCharRootHum()
+    if not r or not h or h.Health <= 0 then return false end
+    local dist = (r.Position - targetPos).Magnitude
+    if dist <= 14 then
+        stopMove()
+        r.CFrame = CFrame.new(targetPos) * r.CFrame.Rotation
+        r.AssemblyLinearVelocity = Vector3.zero
+        return true
+    end
+    if dist > 1500 then
+        tryUseBestPortalFor(targetPos)
+    end
+    setFloat(true)
+    CombatState.MoveSpeed = math.clamp(speedOverride or Settings.TweenSpeed or 240, 100, 350)
+    CombatState.MoveTarget = targetPos
+    return false
+end
+
+-- ============================================================================
+-- INVENTORY API (POST-UPDATE ItemReplicationService) & DETECTION
+-- ============================================================================
+
+local function readPlayerInventory()
+    local invMap = {}
+    pcall(function()
+        local irsMod = ReplicatedStorage:FindFirstChild("ItemReplicationService")
+        local keysMod = irsMod and irsMod:FindFirstChild("KEYS")
+        local cfgMod = ReplicatedStorage:FindFirstChild("ItemConfig")
+        if not (irsMod and keysMod and cfgMod) then return end
+        local IRS, KEYS, ItemConfig = require(irsMod), require(keysMod), require(cfgMod)
+        if not (IRS and KEYS and ItemConfig and ItemConfig.tryGet) then return end
+        for _, key in ipairs({ KEYS.QUANTITY, KEYS.IS_OWNED }) do
+            if key then
+                local okI, items = pcall(function() return IRS:GetItems(key) end)
+                if okI and type(items) == "table" then
+                    for _, entry in ipairs(items) do
+                        local qty = tonumber(entry.Value) or (entry.Value == true and 1 or 0)
+                        if qty > 0 then
+                            local okC, cfg = pcall(ItemConfig.tryGet, entry.ItemId)
+                            local idx = okC and type(cfg) == "table" and cfg.Index
+                            if idx and idx.StorageKey then
+                                local prev = invMap[idx.StorageKey]
+                                invMap[idx.StorageKey] = {
+                                    name = idx.StorageKey,
+                                    qty = math.max(qty, prev and prev.qty or 0),
+                                }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+
+    if next(invMap) == nil then
+        local okO, inv = invokeCommF("getInventory")
+        if okO and type(inv) == "table" then
+            for _, item in pairs(inv) do
+                if type(item) == "table" and item.Name then
+                    invMap[item.Name] = { name = item.Name, qty = tonumber(item.Count or item.Value) or 1 }
+                end
+            end
+        end
+    end
+
+    for _, cont in ipairs({ LocalPlayer.Character, LocalPlayer:FindFirstChildOfClass("Backpack") }) do
+        if cont then
+            for _, ch in ipairs(cont:GetChildren()) do
+                if (ch:IsA("Tool") or ch:IsA("Accessory")) and not invMap[ch.Name] then
+                    invMap[ch.Name] = { name = ch.Name, qty = 1 }
+                end
+            end
+        end
+    end
+    return invMap
+end
+
+local function findMirageCenterPos()
+    local map = Workspace:FindFirstChild("Map")
+    local mystic = map and map:FindFirstChild("MysticIsland")
+    if mystic then
+        local center = mystic:FindFirstChild("Center")
+        if center and center:IsA("BasePart") then
+            return Vector3.new(center.Position.X, 500, center.Position.Z), mystic
+        end
+        local ok, cf = pcall(function() return mystic:GetPivot() end)
+        if ok and cf then return Vector3.new(cf.Position.X, 500, cf.Position.Z), mystic end
+    end
+    local wo = Workspace:FindFirstChild("_WorldOrigin")
+    local locs = wo and wo:FindFirstChild("Locations")
+    local mLoc = locs and locs:FindFirstChild("Mirage Island")
+    if mLoc then return mLoc.Position + Vector3.new(0, 333, 0), nil end
+    return nil, nil
+end
+
+local function findBlueGear()
+    local map = Workspace:FindFirstChild("Map")
+    local mystic = map and map:FindFirstChild("MysticIsland")
+    if not mystic then return nil end
+    for _, obj in ipairs(mystic:GetChildren()) do
+        if obj.Name == "Part" and obj:IsA("MeshPart") and obj.Transparency == 0 then return obj end
+    end
+    for _, obj in ipairs(mystic:GetDescendants()) do
+        if obj.Name == "Part" and obj:IsA("MeshPart") and obj.Transparency == 0 then return obj end
+    end
+    return nil
+end
+
+local function detectCurrentServerTargets()
+    local found = {}
+    local function mark(k, d) if not found[k] then found[k] = d or true end end
+
+    for _, cont in ipairs({ Workspace:FindFirstChild("Enemies"), ReplicatedStorage }) do
+        if cont then
+            for _, ch in ipairs(cont:GetChildren()) do
+                if ch:IsA("Model") then
+                    local nl = string.lower(ch.Name)
+                    for key, pats in pairs(BOSS_NAME_PATTERNS) do
+                        for _, pat in ipairs(pats) do
+                            if nl:find(pat, 1, true) then
+                                if isAliveBossModel(ch) then mark(key, ch.Name) end
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if findMirageCenterPos() then mark("Mirage", "Mirage Island") end
+
+    local mp = Lighting:GetAttribute("MoonPhase")
+    local sky = Lighting:FindFirstChild("FantasySky") or Lighting:FindFirstChild("Sky") or Lighting:FindFirstChildWhichIsA("Sky")
+    local fmTex = sky and tostring(sky.MoonTextureId or ""):find(FULL_MOON_TEXTURE_ID, 1, true) ~= nil
+    local ct = Lighting.ClockTime
+    local holdStart = math.clamp(tonumber(Settings.FullMoonHoldStart) or 15, 6, 18)
+    if mp == 5 or fmTex then
+        if ct >= 18 or ct <= 5.5 then
+            mark("Fullmoon", string.format("Full Moon (%.1fh)", ct))
+        elseif ct >= holdStart then
+            local secs = math.max(0, math.floor((18 - ct) * 60))
+            mark("Fullmoon", string.format("Full Moon Soon (%.1fh • ~%dm%02ds)", ct, math.floor(secs / 60), secs % 60))
+        end
+    end
+    return found
+end
+
+-- ============================================================================
+-- DYNEX HOP SERVER PANEL & ERROR 772 HANDLER
+-- ============================================================================
+
+local function findHopServerMenu()
+    for _, root in ipairs(getUiRoots()) do
+        local menu = root:FindFirstChild("DynexHopServerMenu")
+        if menu and menu:IsA("ScreenGui") then return menu end
+    end
+    for _, root in ipairs(getUiRoots()) do
+        for _, ch in ipairs(root:GetChildren()) do
+            if ch:IsA("ScreenGui") and ch.Name ~= "RealKid Hub" and ch.Name ~= "BossHopperToggleGui" and not ch.Name:find("FluentRenewed", 1, true) then
+                for _, obj in ipairs(ch:GetDescendants()) do
+                    if obj:IsA("TextLabel") then
+                        local norm = normalize(obj.Text)
+                        if norm == "hop server" or norm:match("^hop server%s*[•·%-]") then return ch end
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function ensureDynexPanelOpen()
+    local menu = findHopServerMenu()
+    if menu then
+        local panel = menu:FindFirstChildOfClass("Frame")
+        if panel and panel.Visible then return true end
+        local pillBtn = menu:FindFirstChildOfClass("TextButton")
+        if not pillBtn then
+            for _, d in ipairs(menu:GetDescendants()) do
+                if d:IsA("TextButton") then
+                    local lbl = d:FindFirstChildWhichIsA("TextLabel", true)
+                    if lbl and normalize(lbl.Text) == "hop server" then pillBtn = d; break end
+                end
+            end
+        end
+        if pillBtn then activateGuiButton(pillBtn); task.wait(0.25); return true end
+        if panel then panel.Visible = true; return true end
+        return false
+    end
+
+    for _, root in ipairs(getUiRoots()) do
+        local cmdUi = root:FindFirstChild("DN_DynexCommandUI")
+        if cmdUi then
+            for _, d in ipairs(cmdUi:GetDescendants()) do
+                if d:IsA("TextButton") then
+                    local lbl = d:FindFirstChildWhichIsA("TextLabel", true)
+                    local txt = lbl and normalize(lbl.Text) or normalize(d.Text)
+                    if txt == "hop server" then
+                        activateGuiButton(d)
+                        local t0 = os.clock()
+                        while not findHopServerMenu() and (os.clock() - t0) < 2.0 do task.wait(0.15) end
+                        return findHopServerMenu() ~= nil
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function openDynexHopMenu()
+    if ensureDynexPanelOpen() then return true end
+    local url = (Settings.DynexScriptUrl or ""):match("^%s*(.-)%s*$")
+    local extracted = url:match([["(https?://[^"]+)"]]) or url:match([['(https?://[^']+)']]) or url:match("(https?://%S+)")
+    if not extracted then return false end
+    local okG, code = pcall(function() return game:HttpGetAsync(extracted) end)
+    if not okG or type(code) ~= "string" or code == "" then
+        okG, code = pcall(function() return game:HttpGet(extracted) end)
+    end
+    if not okG or type(code) ~= "string" or code == "" then return false end
+    local fn = loadstring(code)
+    if not fn then return false end
+    task.spawn(function() pcall(fn) end)
+    return true
+end
+
+local function scanBossRows(menu)
+    local rows = {}
+    local scroll = menu and menu:FindFirstChildWhichIsA("ScrollingFrame", true)
+    if not scroll then return rows end
+    for _, btn in ipairs(scroll:GetChildren()) do
+        if btn:IsA("TextButton") then
+            local name, count
+            for _, desc in ipairs(btn:GetDescendants()) do
+                if desc:IsA("TextLabel") then
+                    local raw = (desc.Text or ""):gsub("<[^>]+>", ""):match("^%s*(.-)%s*$") or ""
+                    local num = raw:match("^(%d+)$")
+                    if num then count = tonumber(num)
+                    elseif raw ~= "" and not name then name = raw end
+                end
+            end
+            if name then rows[normalize(name)] = { name = name, count = count, button = btn } end
+        end
+    end
+    return rows
+end
+
+local function dismissTeleportErrorPrompt(force)
+    local dismissed = false
+    local promptGui = CoreGui:FindFirstChild("RobloxPromptGui")
+    if promptGui then
+        local overlay = promptGui:FindFirstChild("promptOverlay") or promptGui
+        for _, obj in ipairs(overlay:GetDescendants()) do
+            if obj:IsA("GuiObject") and obj.Visible and obj.Name == "ErrorPrompt" then
+                local blob, okBtn = "", nil
+                for _, desc in ipairs(obj:GetDescendants()) do
+                    if desc:IsA("TextLabel") and desc.Text then
+                        blob = blob .. " " .. string.lower(desc.Text)
+                    elseif (desc:IsA("TextButton") or desc:IsA("ImageButton")) and desc.Visible then
+                        local bt = desc:IsA("TextButton") and normalize(desc.Text)
+                            or (desc:FindFirstChildWhichIsA("TextLabel", true) and normalize(desc:FindFirstChildWhichIsA("TextLabel", true).Text) or "")
+                        local bn = normalize(desc.Name)
+                        if bt == "ok" or bt == "okay" or bn == "confirmbutton" or bn == "button" or bn:find("ok") then
+                            okBtn = desc
+                        end
+                    end
+                end
+                if force or blob:find("teleport failed", 1, true) or blob:find("server is full", 1, true) or blob:find("772", 1, true) or blob:find("error code", 1, true) then
+                    if okBtn then activateGuiButton(okBtn) end
+                    pcall(function() GuiService:ClearError() end)
+                    dismissed = true
+                end
+            end
+        end
+    end
+    if not dismissed and force then pcall(function() GuiService:ClearError() end) end
+    if dismissed then
+        local now = os.clock()
+        if now - STATE.LastDismissTime > 0.35 then
+            STATE.LastDismissTime = now
+            STATE.DismissCount += 1
+            STATE.TeleportFailedMsg = "772"
+        end
+    end
+    return dismissed
+end
+
+-- ============================================================================
+-- COMBAT (SAFE FAST ATTACK & MIRROR PORTAL)
+-- ============================================================================
+
+local NetFolder = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
+local RegisterAttackRemote = NetFolder and NetFolder:FindFirstChild("RE/RegisterAttack")
+local RegisterHitRemote = NetFolder and NetFolder:FindFirstChild("RE/RegisterHit")
+
+local function ensureBuso()
+    local c = LocalPlayer.Character
+    if not c or c:FindFirstChild("HasBuso") then return end
+    local now = os.clock()
+    if now - CombatState.LastBusoCheck < 1.5 then return end
+    CombatState.LastBusoCheck = now
+    invokeCommF("Buso")
+end
+
+local function equipWeapon(preferred)
+    local c, _, h = getCharRootHum()
+    if not c or not h or h.Health <= 0 then return nil end
+    ensureBuso()
+    local cur = c:FindFirstChildOfClass("Tool")
+    if cur and cur.ToolTip == preferred then return cur end
+    local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+    if bp then
+        for _, item in ipairs(bp:GetChildren()) do
+            if item:IsA("Tool") and item.ToolTip == preferred then h:EquipTool(item); return item end
+        end
+        local fb = (preferred == "Melee") and "Sword" or "Melee"
+        for _, item in ipairs(bp:GetChildren()) do
+            if item:IsA("Tool") and item.ToolTip == fb then h:EquipTool(item); return item end
+        end
+    end
+    return cur
+end
+
+local function doFastAttack(targetModel)
+    local now = os.clock()
+    if now < CombatState.LastAttackErr then return end
+    local c, r, h = getCharRootHum()
+    if not c or not r or not h or h.Health <= 0 then return end
+    if not RegisterAttackRemote or not RegisterHitRemote then
+        local nf = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
+        RegisterAttackRemote = nf and nf:FindFirstChild("RE/RegisterAttack")
+        RegisterHitRemote = nf and nf:FindFirstChild("RE/RegisterHit")
+        if not RegisterAttackRemote or not RegisterHitRemote then return end
+    end
+
+    local mode = Settings.FastAttackMode or "Smooth"
+    local maxTargets = (mode == "Max") and 8 or ((mode == "Balanced") and 4 or 6)
+    local hits, main, cands = {}, nil, {}
+    local enemies = Workspace:FindFirstChild("Enemies")
+    if enemies then
+        local myPos = r.Position
+        for _, m in ipairs(enemies:GetChildren()) do
+            if m ~= c and m:IsA("Model") then
+                local mh = m:FindFirstChildOfClass("Humanoid")
+                if mh and mh.Health > 0 then
+                    local mp = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("Head")
+                    if mp then
+                        local dist = (myPos - mp.Position).Magnitude
+                        local isTarget = (m == targetModel)
+                        if dist <= (isTarget and 85 or 55) and not m.Name:lower():find("reaper", 1, true) then
+                            if isTarget then
+                                hits[1] = { m, mp }
+                                main = m:FindFirstChild("Head") or mp
+                            else
+                                cands[#cands + 1] = { m = m, mp = mp, d = dist }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if #cands > 1 then table.sort(cands, function(a, b) return a.d < b.d end) end
+        for _, it in ipairs(cands) do
+            if #hits >= maxTargets then break end
+            hits[#hits + 1] = { it.m, it.mp }
+            if not main then main = it.m:FindFirstChild("Head") or it.mp end
+        end
+    end
+    if not main or #hits == 0 then return end
+
+    local preferred = Settings.WeaponType or "Melee"
+    local tool = c:FindFirstChildOfClass("Tool")
+    if not tool or tool.ToolTip ~= preferred then tool = equipWeapon(preferred) else ensureBuso() end
+    if not tool then return end
+
+    local ok = pcall(function()
+        RegisterAttackRemote:FireServer(0)
+        RegisterHitRemote:FireServer(main, hits)
+    end)
+    if not ok then
+        CombatState.LastAttackErr = now + 0.5
+        return
+    end
+    if now - CombatState.LastActivate >= 0.22 then
+        CombatState.LastActivate = now
+        pcall(function() tool:Activate() end)
+    end
+end
+
+local function findBossToFight(keys)
+    local containers = { Workspace:FindFirstChild("Enemies"), Workspace:FindFirstChild("Characters"), ReplicatedStorage }
+    for _, key in ipairs(keys) do
+        local pats = BOSS_NAME_PATTERNS[key]
+        if pats then
+            for _, cont in ipairs(containers) do
+                if cont then
+                    for _, m in ipairs(cont:GetChildren()) do
+                        if m:IsA("Model") and not Players:GetPlayerFromCharacter(m) then
+                            local nl = string.lower(m.Name)
+                            for _, pat in ipairs(pats) do
+                                if nl:find(pat, 1, true) and isAliveBossModel(m) then
+                                    local r = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("Head") or m.PrimaryPart
+                                    local h = m:FindFirstChildOfClass("Humanoid")
+                                    return m, key, (cont ~= ReplicatedStorage and r ~= nil and h ~= nil), getModelPos(m)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return nil, nil, false, nil
+end
+
+local function getMirrorPortalPos()
+    local cake = Workspace:FindFirstChild("Map") and Workspace.Map:FindFirstChild("CakeLoaf")
+    local bm = cake and cake:FindFirstChild("BigMirror", true)
+    if bm then
+        if bm:IsA("BasePart") then return bm.Position end
+        if bm:IsA("Model") then
+            local ok, cf = pcall(function() return bm:GetPivot() end)
+            if ok and cf then return cf.Position end
+        end
+    end
+    return MIRROR_PORTAL_POS
+end
+
+local function isInDimensionalShift()
+    return LocalPlayer:GetAttribute("CurrentLocation") == "Dimensional Shift"
+end
+
+local function tryRequestMirrorEntrance()
+    local now = os.clock()
+    if now - CombatState.LastPortalTry < 2.0 then return false end
+    CombatState.LastPortalTry = now
+    invokeCommF("requestEntrance", getMirrorPortalPos())
+    task.wait(0.25)
+    if isInDimensionalShift() then return true end
+    invokeCommF("requestEntrance", MIRROR_PORTAL_ALT)
+    task.wait(0.25)
+    return isInDimensionalShift()
+end
+
+-- ============================================================================
+-- LEVER & ESP (MIRAGE / BLUE GEAR)
+-- ============================================================================
+
+local function lookAtMoonAndActivate()
+    local okD, moonDir = pcall(function() return Lighting:GetMoonDirection() end)
+    if not okD or not moonDir then return false end
+    local cam = Workspace.CurrentCamera
+    if cam then
+        local p = cam.CFrame.Position
+        cam.CFrame = CFrame.lookAt(p, p + moonDir * 100)
+    end
+    task.wait(0.4)
+    local commE = ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("CommE")
+    if commE then pcall(function() commE:FireServer("ActivateAbility") end); return true end
+    return false
+end
+
+local function pullLeverNow()
+    local _, r = getCharRootHum()
+    if not r then return false, "No character" end
+    if (r.Position - LEVER_POS).Magnitude > 500 then
+        invokeCommF("requestEntrance", TEMPLE_ENTRANCE_POS)
+        task.wait(0.5)
+    end
+    if not flyTo(LEVER_POS) then return false, "Flying to lever..." end
+    local temple = Workspace:FindFirstChild("Map") and Workspace.Map:FindFirstChild("Temple of Time")
+    local lever = temple and temple:FindFirstChild("Lever")
+    local prompt = lever and lever:FindFirstChildWhichIsA("ProximityPrompt", true)
+    if prompt and typeof(fireproximityprompt) == "function" then
+        pcall(fireproximityprompt, prompt, math.huge)
+        return true, "Lever pulled!"
+    end
+    return false, "Waiting for lever prompt..."
+end
+
+local UPGRADE_RACE_LABELS = {
+    [0] = "Ready For Trial",
+    [1] = "Need More Training",
+    [2] = "Can Buy Gear",
+    [3] = "Need More Training",
+    [4] = "Can Buy Gear",
+    [5] = "Race Complete",
+    [6] = "Upgrades Done",
+    [7] = "Can Buy Gear",
+    [8] = "Training Remaining",
+}
+
+local function checkLeverPulled()
+    local c = LocalPlayer.Character
+    local hasRaceV4 = c ~= nil and c:FindFirstChild("RaceTransformed") ~= nil
+    local okU, uCode, uVal, uCost = invokeCommF("UpgradeRace", "Check")
+    local uLabel = (okU and type(uCode) == "number" and UPGRADE_RACE_LABELS[uCode]) or nil
+    if uLabel and (uCode == 2 or uCode == 4 or uCode == 7) and uCost then
+        uLabel = string.format("Can Buy Gear (%s Frags)", tostring(uCost))
+    elseif uLabel and uCode == 6 then
+        uLabel = string.format("%d/3 Upgrades Done", (tonumber(uVal) or 2) - 2)
+    elseif uLabel and uCode == 8 then
+        uLabel = string.format("%d Training Left", 10 - (tonumber(uVal) or 10))
+    end
+
+    local okD, door = invokeCommF("CheckTempleDoor")
+    local temple = Workspace:FindFirstChild("Map") and Workspace.Map:FindFirstChild("Temple of Time")
+    local lever = temple and temple:FindFirstChild("Lever")
+    local prompt = lever and lever:FindFirstChildWhichIsA("ProximityPrompt", true)
+    local promptGoneOrDisabled = (temple ~= nil and lever ~= nil and (not prompt or prompt.Enabled == false))
+
+    local pulled = hasRaceV4 or (okU and type(uCode) == "number" and uCode >= 0 and uCode <= 8) or (okD and door == true and promptGoneOrDisabled)
+    return pulled, uLabel, (door == true)
+end
+
+local function runLeverDiagnostic()
+    local okP, prog = invokeCommF("RaceV4Progress", "Check")
+    local pulled, v4Status, doorOpen = checkLeverPulled()
+    local inv = readPlayerInventory()
+
+    local hasValk = inv["Valkyrie Helm"] ~= nil
+    local hasMirror = inv["Mirror Fractal"] ~= nil
+    local mp = Lighting:GetAttribute("MoonPhase")
+    local sky = Lighting:FindFirstChild("FantasySky") or Lighting:FindFirstChild("Sky") or Lighting:FindFirstChildWhichIsA("Sky")
+    local fmTex = sky and tostring(sky.MoonTextureId or ""):find(FULL_MOON_TEXTURE_ID, 1, true) ~= nil
+    local ct = Lighting.ClockTime
+    local isNight = (ct > 16 or ct < 5)
+    local isFMDay = (mp == 5 or fmTex)
+    local isFM = isFMDay and (ct >= 18 or ct <= 5.5)
+    local holdStart = math.clamp(tonumber(Settings.FullMoonHoldStart) or 15, 6, 18)
+    local isFMSoon = isFMDay and (not isFM) and (ct >= holdStart and ct < 18)
+    local gear = findBlueGear() ~= nil
+    local mirage = findMirageCenterPos() ~= nil
+    local progOk = okP and (tonumber(prog) or 0) >= 3
+
+    local missing = {}
+    if not hasValk then table.insert(missing, "Valkyrie") end
+    if not hasMirror then table.insert(missing, "Mirror Fractal") end
+    if not doorOpen and not gear and not pulled then
+        if not mirage then table.insert(missing, "Mirage") end
+        if not isNight then table.insert(missing, "Night") end
+    end
+
+    local dot = function(ok) return ok and "🟢" or "🔴" end
+    local summary
+    if pulled then
+        summary = "🟢 LEVER PULLED" .. (v4Status and (" • " .. v4Status) or " • V4 Unlocked")
+    elseif doorOpen or (hasValk and hasMirror and gear) then
+        summary = "🟢 READY TO PULL LEVER"
+    else
+        summary = "🔴 Not ready (missing: " .. table.concat(missing, ", ") .. ")"
+    end
+
+    local moonText
+    if isFM then
+        moonText = string.format("🟢 Moon (Full Moon Active | %.1fh)", ct)
+    elseif isFMSoon then
+        local secs = math.max(0, math.floor((18 - ct) * 60))
+        moonText = string.format("🟢 Moon (Full Moon Soon ~%dm%02ds | %.1fh)", math.floor(secs / 60), secs % 60, ct)
+    elseif isFMDay then
+        moonText = string.format("🟡 Moon (Full Moon Tonight | %.1fh)", ct)
+    else
+        moonText = string.format("🔴 Moon (P%s | %.1fh)", tostring(mp or "?"), ct)
+    end
+
+    local lines = {
+        summary,
+        string.format("%s Lever Pulled   %s Temple Door (%s)", dot(pulled), dot(doorOpen or pulled), (doorOpen or pulled) and "Open" or "Closed"),
+        string.format("%s Valkyrie Helm   %s Mirror Fractal", dot(hasValk), dot(hasMirror)),
+        string.format("%s Race V4 (%s)   %s Mirage   %s Gear", dot(progOk or doorOpen or pulled), tostring(prog or "?"), dot(mirage), dot(gear)),
+        moonText,
+    }
+    LeverState.PulledConfirmed = pulled
+    LeverState.V4StatusText = v4Status
+    LeverState.DebugText = table.concat(lines, "\n")
+    return LeverState.DebugText
+end
+
+local function createEspBillboard(name, color)
+    local part = Instance.new("Part")
+    part.Name, part.Size, part.Anchored, part.CanCollide, part.CanTouch, part.CanQuery, part.Transparency =
+        name, Vector3.new(1, 1, 1), true, false, false, false, 1
+    part.Parent = Workspace
+
+    local bb = Instance.new("BillboardGui")
+    bb.Name, bb.Size, bb.AlwaysOnTop, bb.MaxDistance, bb.LightInfluence, bb.Adornee =
+        name .. "_Gui", UDim2.fromOffset(200, 40), true, math.huge, 0, part
+    bb.Parent = part
+
+    local bg = Instance.new("Frame")
+    bg.Size, bg.BackgroundColor3, bg.BackgroundTransparency, bg.BorderSizePixel =
+        UDim2.fromScale(1, 1), Color3.fromRGB(15, 23, 42), 0.25, 0
+    bg.Parent = bb
+    Instance.new("UICorner", bg).CornerRadius = UDim.new(0, 8)
+    local st = Instance.new("UIStroke")
+    st.Color, st.Thickness = color, 1.5
+    st.Parent = bg
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size, lbl.Position, lbl.BackgroundTransparency, lbl.Font, lbl.TextSize, lbl.TextColor3, lbl.TextWrapped =
+        UDim2.new(1, -10, 1, 0), UDim2.fromOffset(5, 0), 1, Enum.Font.GothamBold, 12, color, true
+    lbl.Parent = bg
+    return part, lbl
+end
+
+local function clearMirageEsp()
+    for _, k in ipairs({ "MiragePart", "GearPart" }) do
+        if EspState[k] then pcall(function() EspState[k]:Destroy() end); EspState[k] = nil end
+    end
+    EspState.MirageLabel, EspState.GearLabel = nil, nil
+end
+
+local function updateMirageEsp()
+    if not (Settings.MirageEsp or Settings.AutoPullLever) then clearMirageEsp(); return end
+    local _, r = getCharRootHum()
+    local mPos = findMirageCenterPos()
+    if mPos then
+        if not EspState.MiragePart or not EspState.MiragePart.Parent then
+            EspState.MiragePart, EspState.MirageLabel = createEspBillboard("BH_MirageESP", Color3.fromRGB(56, 189, 248))
+        end
+        EspState.MiragePart.CFrame = CFrame.new(mPos)
+        EspState.MirageLabel.Text = string.format("Mirage Island\n%s", r and string.format("%.0fm", (r.Position - mPos).Magnitude) or "?")
+    elseif EspState.MiragePart then
+        pcall(function() EspState.MiragePart:Destroy() end)
+        EspState.MiragePart, EspState.MirageLabel = nil, nil
+    end
+
+    local gear = findBlueGear()
+    if gear then
+        if not EspState.GearPart or not EspState.GearPart.Parent then
+            EspState.GearPart, EspState.GearLabel = createEspBillboard("BH_GearESP", Color3.fromRGB(52, 211, 153))
+        end
+        EspState.GearPart.CFrame = CFrame.new(gear.Position + Vector3.new(0, 3, 0))
+        EspState.GearLabel.Text = string.format("BLUE GEAR!\n%s", r and string.format("%.0fm", (r.Position - gear.Position).Magnitude) or "?")
+    elseif EspState.GearPart then
+        pcall(function() EspState.GearPart:Destroy() end)
+        EspState.GearPart, EspState.GearLabel = nil, nil
+    end
+end
+
+-- ============================================================================
+-- AUTO V4 HELPERS (FROM MAIN.txt)
+-- ============================================================================
+
+local function getRaceName()
+    local data = LocalPlayer:FindFirstChild("Data")
+    local race = data and data:FindFirstChild("Race")
+    return race and race.Value or ""
+end
+
+local function isTrialActive()
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    local main = pg and pg:FindFirstChild("Main")
+    local top = main and main:FindFirstChild("TopHUDList")
+    local timer = top and top:FindFirstChild("RaidTimer")
+    return timer and timer.Visible == true
+end
+
+local function activateRaceAwakening()
+    local c = LocalPlayer.Character
+    if not c then return end
+    local energy = c:FindFirstChild("RaceEnergy")
+    local transformed = c:FindFirstChild("RaceTransformed")
+    if energy and transformed and energy.Value >= 1 and not transformed.Value then
+        local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+        local awk = (bp and bp:FindFirstChild("Awakening")) or c:FindFirstChild("Awakening")
+        local rf = awk and awk:FindFirstChild("RemoteFunction")
+        if rf then pcall(function() rf:InvokeServer({ true }) end) end
+    end
+end
+
+local function autoChooseGearStep()
+    local ok, res = invokeCommF("TempleClock", "Check")
+    if (ok and res and res.HadPoint == true) or not res then
+        local g4 = (res and res.RaceDetails and res.RaceDetails.B == 2) and "Omega" or "Alpha"
+        for _, args in ipairs({
+            {}, { "Gear1" },
+            { "Gear2", "Omega" }, { "Gear2", "Alpha" }, { "Gear2", true }, { "Gear2", false },
+            { "Gear3", "Alpha" }, { "Gear3", "Omega" }, { "Gear3", true }, { "Gear3", false },
+            { "Gear4", g4 }, { "Gear4", true }, { "Gear4", false },
+            { "Gear5", "Default" }, { "Gear5", true }, { "Gear5", false },
+        }) do
+            invokeCommF("TempleClock", "SpendPoint", table.unpack(args))
+        end
+        return true
+    end
+    return false
+end
+
+-- ============================================================================
+-- FLUENT RENEWED UI (COMPACT, ENGLISH)
+-- ============================================================================
+
+local Window = Fluent:CreateWindow({
+    Title = "Boss Hopper",
+    SubTitle = "Blox Fruits",
+    TabWidth = 125,
+    Size = UDim2.fromOffset(540, 410),
+    Resize = true,
+    MinSize = Vector2.new(460, 340),
+    Acrylic = false,
+    Theme = Settings.Theme or "Dark",
+    MinimizeKey = Enum.KeyCode.RightControl,
+})
+
+local Tabs = {
+    Main = Window:CreateTab({ Title = "Hop", Icon = "crosshair" }),
+    Combat = Window:CreateTab({ Title = "Combat", Icon = "swords" }),
+    Lever = Window:CreateTab({ Title = "Lever", Icon = "moon" }),
+    V4 = Window:CreateTab({ Title = "Auto V4", Icon = "sparkles" }),
+    Settings = Window:CreateTab({ Title = "Settings", Icon = "settings" }),
+    UI = Window:CreateTab({ Title = "UI & Error", Icon = "shield" }),
+}
+
+-- TAB 1: HOP
+local StatusParagraph = Tabs.Main:CreateParagraph("Status", { Title = "Status", Content = "Starting..." })
+local CurrentServerParagraph = Tabs.Main:CreateParagraph("CurrentServer", { Title = "Current Server", Content = "Scanning..." })
+
+local AutoHopToggle = Tabs.Main:CreateToggle("AutoHop", { Title = "Auto Hop", Default = Settings.AutoHop })
+AutoHopToggle:OnChanged(function(v) Settings.AutoHop = v; saveSettings() end)
+
+local AutoOpenToggle = Tabs.Main:CreateToggle("AutoOpenDynex", { Title = "Auto Open Dynex", Default = Settings.AutoOpenDynex })
+AutoOpenToggle:OnChanged(function(v) Settings.AutoOpenDynex = v; saveSettings() end)
+
+Tabs.Main:CreateButton({ Title = "Open Hop Panel", Callback = function() openDynexHopMenu() end })
+Tabs.Main:CreateButton({
+    Title = "Copy Server JobId",
+    Description = tostring(game.JobId),
+    Callback = function()
+        local jid = tostring(game.JobId or "")
+        local copied = false
+        if typeof(setclipboard) == "function" then
+            copied = pcall(setclipboard, jid)
+        elseif typeof(toclipboard) == "function" then
+            copied = pcall(toclipboard, jid)
+        end
+        Fluent:Notify({
+            Title = copied and "Copied JobId" or "Server JobId",
+            Content = jid,
+            Duration = 3,
+        })
+    end,
+})
+Tabs.Main:CreateButton({
+    Title = "Copy Join Script",
+    Description = "Copy TeleportToPlaceInstance snippet",
+    Callback = function()
+        local snippet = string.format(
+            'game:GetService("TeleportService"):TeleportToPlaceInstance(%d, "%s", game:GetService("Players").LocalPlayer)',
+            game.PlaceId,
+            tostring(game.JobId or "")
+        )
+        local copied = false
+        if typeof(setclipboard) == "function" then
+            copied = pcall(setclipboard, snippet)
+        elseif typeof(toclipboard) == "function" then
+            copied = pcall(toclipboard, snippet)
+        end
+        Fluent:Notify({
+            Title = copied and "Copied Join Script" or "Join Script",
+            Content = snippet,
+            Duration = 3,
+        })
+    end,
+})
+
+local pendingJoinInput = ""
+local function parseJoinTarget(raw)
+    local s = tostring(raw or ""):match("^%s*(.-)%s*$")
+    if s == "" then return nil, nil end
+    local snippetPlace, snippetJob = s:match("TeleportToPlaceInstance%s*%(%s*(%d+)%s*,%s*['\"]([^'\"]+)['\"]")
+    if snippetJob and snippetJob ~= "" then
+        return tonumber(snippetPlace) or game.PlaceId, snippetJob:match("^%s*(.-)%s*$")
+    end
+    local uuid = s:match("(%x+%-%x+%-%x+%-%x+%-%x+)")
+    if uuid then
+        return game.PlaceId, uuid
+    end
+    s = s:gsub("^['\"]", ""):gsub("['\"]$", ""):match("^%s*(.-)%s*$")
+    if s ~= "" and not s:find("%s") then
+        return game.PlaceId, s
+    end
+    return nil, nil
+end
+
+local JoinJobIdInput = Tabs.Main:CreateInput("JoinJobIdInput", {
+    Title = "Paste JobId to Join",
+    Default = "",
+    Placeholder = "Paste JobId or join script...",
+    Finished = false,
+    Callback = function(v)
+        pendingJoinInput = tostring(v or "")
+    end,
+})
+
+Tabs.Main:CreateButton({
+    Title = "Join JobId",
+    Description = "Teleport to pasted JobId or join script",
+    Callback = function()
+        local raw = pendingJoinInput
+        if raw == "" then
+            local okV, val = pcall(function() return JoinJobIdInput and JoinJobIdInput.Value end)
+            if okV and type(val) == "string" then raw = val end
+        end
+        local placeId, jobId = parseJoinTarget(raw)
+        if not jobId then
+            Fluent:Notify({ Title = "Invalid JobId", Content = "Paste a valid JobId or TeleportToPlaceInstance snippet.", Duration = 4 })
+            return
+        end
+        if jobId == tostring(game.JobId or "") and placeId == game.PlaceId then
+            Fluent:Notify({ Title = "Already in Server", Content = jobId, Duration = 3 })
+            return
+        end
+        STATE.LastHopText = "JobId (" .. jobId:sub(1, 8) .. "...)"
+        local okTp, errTp = pcall(function()
+            TeleportService:TeleportToPlaceInstance(placeId, jobId, LocalPlayer)
+        end)
+        if okTp then
+            Fluent:Notify({ Title = "Joining Server...", Content = jobId, Duration = 4 })
+        else
+            Fluent:Notify({ Title = "Join Failed", Content = tostring(errTp or "Teleport error"), Duration = 5 })
+        end
+    end,
+})
+
+Tabs.Main:CreateButton({
+    Title = "Hop Now",
+    Callback = function()
+        local menu = findHopServerMenu()
+        if not menu then return end
+        local rows = scanBossRows(menu)
+        local minC = Settings.RequireMinCount and Settings.MinCount or 0
+        for _, name in ipairs(BOSS_LIST) do
+            if Settings.SelectedBosses[name] then
+                local info = rows[normalize(name)]
+                if info and (not Settings.RequireMinCount or (info.count and info.count >= minC)) then
+                    STATE.LastHopText = string.format("%s (%s)", info.name, tostring(info.count or "?"))
+                    markServerVisited(game.JobId)
+                    activateGuiButton(info.button)
+                    return
+                end
+            end
+        end
+    end,
+})
+
+local BossDropdown = Tabs.Main:CreateDropdown("SelectedBosses", {
+    Title = "Targets",
+    Values = BOSS_LIST,
+    Multi = true,
+    Default = (function()
+        local l = {}
+        for _, b in ipairs(BOSS_LIST) do if Settings.SelectedBosses[b] then table.insert(l, b) end end
+        return l
+    end)(),
+})
+BossDropdown:OnChanged(function(val)
+    local sel = {}
+    if type(val) == "table" then for k, v in pairs(val) do if v then sel[k] = true end end end
+    Settings.SelectedBosses = sel
+    saveSettings()
+end)
+
+local LiveCountsParagraph = Tabs.Main:CreateParagraph("LiveCounts", { Title = "Live Counts", Content = "Waiting for Hop Server..." })
+
+-- TAB 2: COMBAT
+local FarmStatusParagraph = Tabs.Combat:CreateParagraph("FarmStatus", { Title = "Combat Status", Content = "Idle" })
+
+local AutoFarmToggle = Tabs.Combat:CreateToggle("AutoFarmBoss", { Title = "Auto Farm Boss", Default = Settings.AutoFarmBoss })
+AutoFarmToggle:OnChanged(function(v)
+    Settings.AutoFarmBoss = v
+    if not v then
+        CombatState.Target, CombatState.TargetKey = nil, nil
+        if not LeverState.Active and not V4State.Active then setFloat(false) end
+        CombatState.Status = "Off"
+    end
+    saveSettings()
+end)
+
+local WeaponDropdown = Tabs.Combat:CreateDropdown("WeaponType", {
+    Title = "Weapon",
+    Values = { "Melee", "Sword" },
+    Multi = false,
+    Default = Settings.WeaponType or "Melee",
+})
+WeaponDropdown:OnChanged(function(v) Settings.WeaponType = v; saveSettings() end)
+
+local AttackDelaySlider = Tabs.Combat:CreateSlider("AttackDelay", { Title = "Attack Delay (s)", Default = Settings.AttackDelay, Min = 0.06, Max = 0.35, Rounding = 2 })
+AttackDelaySlider:OnChanged(function(v) Settings.AttackDelay = v; saveSettings() end)
+
+local FastAttackDropdown = Tabs.Combat:CreateDropdown("FastAttackMode", {
+    Title = "Fast Attack Mode",
+    Values = { "Balanced", "Smooth", "Max" },
+    Multi = false,
+    Default = Settings.FastAttackMode or "Smooth",
+})
+FastAttackDropdown:OnChanged(function(v)
+    Settings.FastAttackMode = v
+    local d = (v == "Balanced" and 0.13) or (v == "Max" and 0.065) or 0.09
+    Settings.AttackDelay = d
+    pcall(function() AttackDelaySlider:SetValue(d) end)
+    saveSettings()
+end)
+
+local SpeedSlider = Tabs.Combat:CreateSlider("TweenSpeed", { Title = "Flight Speed (studs/s)", Default = Settings.TweenSpeed, Min = 100, Max = 350, Rounding = 0 })
+SpeedSlider:OnChanged(function(v) Settings.TweenSpeed = v; saveSettings() end)
+
+local HoverSlider = Tabs.Combat:CreateSlider("HoverHeight", { Title = "Hover Height", Default = Settings.HoverHeight, Min = 8, Max = 40, Rounding = 0 })
+HoverSlider:OnChanged(function(v) Settings.HoverHeight = v; saveSettings() end)
+
+Tabs.Combat:CreateButton({
+    Title = "Enter Dough / Cake Portal",
+    Callback = function()
+        if isInDimensionalShift() or tryRequestMirrorEntrance() then return end
+        CombatState.AllowTouch = true
+        setFloat(true)
+        CombatState.MoveSpeed = math.clamp(Settings.TweenSpeed or 240, 100, 350)
+        CombatState.MoveTarget = getMirrorPortalPos()
+    end,
+})
+
+-- TAB 3: LEVER (MIRAGE / BLUE GEAR)
+local LeverStatusParagraph = Tabs.Lever:CreateParagraph("LeverStatus", { Title = "Status", Content = "Off" })
+local LeverDebugParagraph = Tabs.Lever:CreateParagraph("LeverDebug", { Title = "Pull Lever Requirements", Content = "🔴 Checking..." })
+
+local AutoPullLeverToggle = Tabs.Lever:CreateToggle("AutoPullLever", { Title = "Auto Pull Lever", Default = Settings.AutoPullLever })
+local MirageEspToggle = Tabs.Lever:CreateToggle("MirageEsp", { Title = "Mirage & Gear ESP", Default = Settings.MirageEsp })
+
+MirageEspToggle:OnChanged(function(v)
+    Settings.MirageEsp = v
+    if not v and not Settings.AutoPullLever then clearMirageEsp() end
+    saveSettings()
+end)
+AutoPullLeverToggle:OnChanged(function(v)
+    Settings.AutoPullLever = v
+    if v then
+        Settings.MirageEsp = true
+        pcall(function() MirageEspToggle:SetValue(true) end)
+    else
+        stopMove(); LeverState.Active = false; LeverState.Status = "Off"
+        if not Settings.MirageEsp then clearMirageEsp() end
+    end
+    saveSettings()
+end)
+
+local AutoMirageToggle = Tabs.Lever:CreateToggle("AutoTeleportMirage", { Title = "Auto Fly to Mirage", Default = Settings.AutoTeleportMirage })
+AutoMirageToggle:OnChanged(function(v) Settings.AutoTeleportMirage = v; if not v then stopMove() end; saveSettings() end)
+
+Tabs.Lever:CreateButton({ Title = "Check Requirements", Callback = function() LeverDebugParagraph:SetValue(runLeverDiagnostic()) end })
+Tabs.Lever:CreateButton({ Title = "Fly to Mirage", Callback = function() local p = findMirageCenterPos(); if p then flyTo(p) end end })
+Tabs.Lever:CreateButton({ Title = "Look Moon & Activate", Callback = function() lookAtMoonAndActivate() end })
+Tabs.Lever:CreateButton({ Title = "Fly to Blue Gear", Callback = function() local g = findBlueGear(); if g then flyTo(g.Position) end end })
+Tabs.Lever:CreateButton({
+    Title = "Enter Temple & Pull Lever",
+    Callback = function()
+        local ok, msg = pullLeverNow()
+        if ok then Fluent:Notify({ Title = "✅ Pull Lever Success!", Content = msg, Duration = 5 }) end
+    end,
+})
+
+-- TAB 4: AUTO V4
+local V4StatusParagraph = Tabs.V4:CreateParagraph("V4Status", { Title = "V4 Status", Content = "Idle" })
+
+local AutoTrialToggle = Tabs.V4:CreateToggle("AutoFinishTrial", { Title = "Auto Complete Trial", Default = Settings.AutoFinishTrial })
+AutoTrialToggle:OnChanged(function(v) Settings.AutoFinishTrial = v; if not v then V4State.Active = false; stopMove() end; saveSettings() end)
+
+local AutoChooseGearToggle = Tabs.V4:CreateToggle("AutoChooseGear", { Title = "Auto Choose Gear", Default = Settings.AutoChooseGear })
+AutoChooseGearToggle:OnChanged(function(v) Settings.AutoChooseGear = v; saveSettings() end)
+
+local AutoTrainGearToggle = Tabs.V4:CreateToggle("AutoTrainGear", { Title = "Auto Train Gear", Default = Settings.AutoTrainGear })
+AutoTrainGearToggle:OnChanged(function(v) Settings.AutoTrainGear = v; saveSettings() end)
+
+local AutoActivateRaceToggle = Tabs.V4:CreateToggle("AutoActivateRace", { Title = "Auto Activate Race", Default = Settings.AutoActivateRace })
+AutoActivateRaceToggle:OnChanged(function(v) Settings.AutoActivateRace = v; saveSettings() end)
+
+Tabs.V4:CreateButton({
+    Title = "Go to Race Door",
+    Callback = function()
+        local door = RACE_DOORS[getRaceName()]
+        if door then flyTo(door) end
+    end,
+})
+Tabs.V4:CreateButton({ Title = "Go to Temple of Time", Callback = function() invokeCommF("requestEntrance", TEMPLE_ENTRANCE_POS); flyTo(TEMPLE_INSIDE_POS) end })
+Tabs.V4:CreateButton({ Title = "Go to Ancient Clock", Callback = function() flyTo(CLOCK_POS) end })
+Tabs.V4:CreateButton({ Title = "Go to Ancient One", Callback = function() flyTo(ANCIENT_ONE_POS) end })
+Tabs.V4:CreateButton({
+    Title = "Reset Character",
+    Callback = function()
+        local head = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Head")
+        if head then head:Destroy() end
+    end,
+})
+
+-- TAB 5: SETTINGS
+Tabs.Settings:CreateInput("DynexScriptUrl", {
+    Title = "Dynex Hop URL / Loadstring",
+    Default = Settings.DynexScriptUrl or "",
+    Placeholder = "https://... or loadstring(...)",
+    Finished = true,
+    Callback = function(v) Settings.DynexScriptUrl = tostring(v or ""); saveSettings() end,
+})
+
+local StopOnFoundToggle = Tabs.Settings:CreateToggle("StopWhenBossFound", { Title = "Hold When Target Present", Default = Settings.StopWhenBossFound })
+StopOnFoundToggle:OnChanged(function(v) Settings.StopWhenBossFound = v; saveSettings() end)
+
+local FullMoonHoldSlider = Tabs.Settings:CreateSlider("FullMoonHoldStart", {
+    Title = "Hold Full Moon From (ClockTime)",
+    Default = Settings.FullMoonHoldStart,
+    Min = 6,
+    Max = 18,
+    Rounding = 0,
+})
+FullMoonHoldSlider:OnChanged(function(v) Settings.FullMoonHoldStart = v; saveSettings() end)
+
+local InitialDelaySlider = Tabs.Settings:CreateSlider("InitialCheckDelay", { Title = "Initial Check Delay (s)", Default = Settings.InitialCheckDelay, Min = 0, Max = 10, Rounding = 1 })
+InitialDelaySlider:OnChanged(function(v) Settings.InitialCheckDelay = v; saveSettings() end)
+
+local AfterGoneSlider = Tabs.Settings:CreateSlider("AfterBossGoneDelay", { Title = "After Gone Delay (s)", Default = Settings.AfterBossGoneDelay, Min = 0.5, Max = 10, Rounding = 1 })
+AfterGoneSlider:OnChanged(function(v) Settings.AfterBossGoneDelay = v; saveSettings() end)
+
+local RequireMinToggle = Tabs.Settings:CreateToggle("RequireMinCount", { Title = "Require Min Server Count", Default = Settings.RequireMinCount })
+RequireMinToggle:OnChanged(function(v) Settings.RequireMinCount = v; saveSettings() end)
+
+local MinCountSlider = Tabs.Settings:CreateSlider("MinCount", { Title = "Min Server Count", Default = Settings.MinCount, Min = 1, Max = 20, Rounding = 0 })
+MinCountSlider:OnChanged(function(v) Settings.MinCount = v; saveSettings() end)
+
+local ScanIntervalSlider = Tabs.Settings:CreateSlider("ScanInterval", { Title = "Scan Interval (s)", Default = Settings.ScanInterval, Min = 0.2, Max = 5, Rounding = 1 })
+ScanIntervalSlider:OnChanged(function(v) Settings.ScanInterval = v; saveSettings() end)
+
+local ClickCooldownSlider = Tabs.Settings:CreateSlider("ClickCooldown", { Title = "Click Cooldown (s)", Default = Settings.ClickCooldown, Min = 1, Max = 15, Rounding = 1 })
+ClickCooldownSlider:OnChanged(function(v) Settings.ClickCooldown = v; saveSettings() end)
+
+local FullCooldownSlider = Tabs.Settings:CreateSlider("FullServerCooldown", { Title = "Full Server Retry (s)", Default = Settings.FullServerCooldown, Min = 0.5, Max = 10, Rounding = 1 })
+FullCooldownSlider:OnChanged(function(v) Settings.FullServerCooldown = v; saveSettings() end)
+
+local AutoTeamToggle = Tabs.Settings:CreateToggle("AutoSelectTeam", { Title = "Auto Select Team", Default = Settings.AutoSelectTeam })
+AutoTeamToggle:OnChanged(function(v) Settings.AutoSelectTeam = v; saveSettings() end)
+
+local TeamDropdown = Tabs.Settings:CreateDropdown("PreferredTeam", { Title = "Default Team", Values = { "Pirates", "Marines" }, Multi = false, Default = Settings.PreferredTeam or "Pirates" })
+TeamDropdown:OnChanged(function(v) Settings.PreferredTeam = v; saveSettings() end)
+
+Tabs.Settings:CreateButton({ Title = "Select Team Now", Callback = function() ensureTeamSelected(Settings.PreferredTeam or "Pirates") end })
+Tabs.Settings:CreateButton({
+    Title = "Clear Visited Servers",
+    Callback = function()
+        visitedServers = {}
+        STATE.InOldServer, STATE.OldServerRefCount, STATE.OldServerNotified = false, nil, false
+        saveVisited()
+    end,
+})
+
+-- TAB 6: UI & ERROR
+local AutoDismissToggle = Tabs.UI:CreateToggle("AutoDismissError", { Title = "Auto Dismiss Error 772", Default = Settings.AutoDismissError })
+AutoDismissToggle:OnChanged(function(v) Settings.AutoDismissError = v; saveSettings() end)
+
+local DismissIntervalSlider = Tabs.UI:CreateSlider("DismissInterval", { Title = "Popup Check Interval (s)", Default = Settings.DismissInterval, Min = 0.1, Max = 2, Rounding = 2 })
+DismissIntervalSlider:OnChanged(function(v) Settings.DismissInterval = v; saveSettings() end)
+
+Tabs.UI:CreateButton({ Title = "Dismiss Error Now", Callback = function() dismissTeleportErrorPrompt(true) end })
+
+local ThemeDropdown = Tabs.UI:CreateDropdown("UITheme", {
+    Title = "Theme",
+    Values = { "Dark", "Darker", "Light", "Aqua", "Amethyst", "Rose" },
+    Multi = false,
+    Default = Settings.Theme or "Dark",
+})
+ThemeDropdown:OnChanged(function(v)
+    Settings.Theme = v; saveSettings()
+    pcall(function() Fluent:SetTheme(v) end)
+end)
+
+Tabs.UI:CreateButton({ Title = "Save Settings", Callback = function() saveSettings() end })
+Tabs.UI:CreateButton({ Title = "Unload Script", Callback = function() if getgenv()._BossHopperCleanup then getgenv()._BossHopperCleanup() end end })
+
+initializing = false
+Window:SelectTab(1)
+
+-- ============================================================================
+-- DYNAMIC ISLAND (TOP-CENTER STATUS + CLICK TO TOGGLE MENU)
+-- ============================================================================
+
+local toggleGui = Instance.new("ScreenGui")
+toggleGui.Name = "BossHopperToggleGui"
+toggleGui.ResetOnSpawn = false
+toggleGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+do
+    local okH, hui = pcall(gethui)
+    toggleGui.Parent = (okH and hui) or CoreGui
+end
+
+local islandBtn = Instance.new("TextButton")
+islandBtn.Name = "DynamicIsland"
+islandBtn.AnchorPoint = Vector2.new(0.5, 0)
+islandBtn.Size = UDim2.fromOffset(290, 34)
+islandBtn.Position = UDim2.new(0.5, 0, 0, 12)
+islandBtn.BackgroundColor3 = Color3.fromRGB(12, 14, 20)
+islandBtn.BackgroundTransparency = 0.08
+islandBtn.BorderSizePixel = 0
+islandBtn.AutoButtonColor = false
+islandBtn.Text = ""
+islandBtn.Active = true
+islandBtn.Draggable = true
+islandBtn.Parent = toggleGui
+Instance.new("UICorner", islandBtn).CornerRadius = UDim.new(1, 0)
+local islandStroke = Instance.new("UIStroke")
+islandStroke.Color, islandStroke.Thickness = Color3.fromRGB(51, 65, 85), 1.2
+islandStroke.Parent = islandBtn
+
+local islandDot = Instance.new("Frame")
+islandDot.Size = UDim2.fromOffset(10, 10)
+islandDot.Position = UDim2.new(0, 14, 0.5, -5)
+islandDot.BackgroundColor3 = Color3.fromRGB(52, 211, 153)
+islandDot.BorderSizePixel = 0
+islandDot.Parent = islandBtn
+Instance.new("UICorner", islandDot).CornerRadius = UDim.new(1, 0)
+
+local islandText = Instance.new("TextLabel")
+islandText.Size = UDim2.new(1, -40, 1, 0)
+islandText.Position = UDim2.fromOffset(32, 0)
+islandText.BackgroundTransparency = 1
+islandText.Font = Enum.Font.GothamMedium
+islandText.Text = "Ready"
+islandText.TextColor3 = Color3.fromRGB(241, 245, 249)
+islandText.TextSize = 12
+islandText.TextXAlignment = Enum.TextXAlignment.Left
+islandText.TextTruncate = Enum.TextTruncate.AtEnd
+islandText.Parent = islandBtn
+
+local function setIsland(text, color)
+    if islandText and islandText.Text ~= text then islandText.Text = text end
+    if islandDot and color then islandDot.BackgroundColor3 = color end
+end
+
+islandBtn.MouseButton1Click:Connect(function()
+    pcall(function() if Window.Minimize then Window:Minimize() end end)
+end)
+
+-- ============================================================================
+-- EVENTS, CLEANUP & SINGLE HEARTBEAT FLIGHT DRIVER
+-- ============================================================================
+
+local teleportConn = TeleportService.TeleportInitFailed:Connect(function(_, res, err)
+    STATE.TeleportFailedMsg = tostring(err or res or "772")
+    if Settings.AutoDismissError then task.defer(function() dismissTeleportErrorPrompt(true) end) end
+end)
+
+local idleConn = LocalPlayer.Idled:Connect(function()
+    pcall(function() VirtualUser:CaptureController(); VirtualUser:ClickButton2(Vector2.new()) end)
+end)
+
+local function cleanup()
+    if not STATE.Running then return end
+    STATE.Running = false
+    if teleportConn then teleportConn:Disconnect(); teleportConn = nil end
+    if idleConn then idleConn:Disconnect(); idleConn = nil end
+    if CombatState.SteppedConn then CombatState.SteppedConn:Disconnect(); CombatState.SteppedConn = nil end
+    if CombatState.HeartbeatConn then CombatState.HeartbeatConn:Disconnect(); CombatState.HeartbeatConn = nil end
+    CombatState.Target, CombatState.TargetKey = nil, nil
+    LeverState.Active, V4State.Active = false, false
+    pcall(clearMirageEsp)
+    pcall(setFloat, false)
+    pcall(function() if toggleGui then toggleGui:Destroy() end end)
+    pcall(function() Fluent:Destroy() end)
+end
+
+if typeof(getgenv) == "function" then getgenv()._BossHopperCleanup = cleanup end
+
+CombatState.HeartbeatConn = RunService.Heartbeat:Connect(function(dt)
+    if not STATE.Running or not CombatState.Flying then return end
+    local _, r, h = getCharRootHum()
+    if not r or not h or h.Health <= 0 then return end
+    h.Sit = false
+    r.AssemblyLinearVelocity = Vector3.zero
+    r.AssemblyAngularVelocity = Vector3.zero
+
+    local tgt = CombatState.MoveTarget
+    if tgt then
+        local cur = r.Position
+        local diff = tgt - cur
+        local dist = diff.Magnitude
+        if dist <= 1.5 then
+            r.CFrame = CFrame.new(tgt) * r.CFrame.Rotation
+            CombatState.MoveTarget = nil
+        else
+            local step = math.min(dist, math.clamp(CombatState.MoveSpeed or Settings.TweenSpeed or 240, 100, 350) * math.min(dt, 0.05))
+            r.CFrame = CFrame.new(cur + diff.Unit * step) * r.CFrame.Rotation
+        end
+    end
+end)
+
+CombatState.SteppedConn = RunService.Stepped:Connect(function()
+    if not STATE.Running or not CombatState.Flying then return end
+    local c = LocalPlayer.Character
+    if c then
+        for _, p in ipairs(c:GetDescendants()) do
+            if p:IsA("BasePart") then p.CanCollide = false; p.CanTouch = CombatState.AllowTouch == true end
+        end
+    end
+end)
+
+-- ============================================================================
+-- BACKGROUND LOOPS
+-- ============================================================================
+
+-- Fallback auto team selector
+task.spawn(function()
+    local attempts = 0
+    while STATE.Running and attempts < 20 and not LocalPlayer.Team do
+        if Settings.AutoSelectTeam then pcall(ensureTeamSelected, Settings.PreferredTeam or "Pirates") end
+        attempts += 1
+        task.wait(0.8)
+    end
+end)
+
+-- Pull Lever requirement checklist refresh (every 5s)
+task.spawn(function()
+    task.wait(0.8)
+    if Settings.AutoPullLever and not Settings.MirageEsp then
+        Settings.MirageEsp = true
+        pcall(function() MirageEspToggle:SetValue(true) end)
+    end
+    pcall(updateMirageEsp)
+    while STATE.Running do
+        local ok, txt = pcall(runLeverDiagnostic)
+        if ok and txt then LeverDebugParagraph:SetValue(txt) end
+        task.wait(5.0)
+    end
+end)
+
+-- Mirage & Blue Gear ESP loop
+task.spawn(function()
+    while STATE.Running do
+        pcall(updateMirageEsp)
+        task.wait(0.25)
+    end
+end)
+
+-- Error 772 auto-dismiss loop
+task.spawn(function()
+    while STATE.Running do
+        if Settings.AutoDismissError then pcall(dismissTeleportErrorPrompt, false) end
+        task.wait(Settings.DismissInterval or 0.25)
+    end
+end)
+
+-- Dynamic Island updater
+task.spawn(function()
+    local GREEN = Color3.fromRGB(52, 211, 153)
+    local CYAN = Color3.fromRGB(56, 189, 248)
+    local AMBER = Color3.fromRGB(251, 191, 36)
+    local RED = Color3.fromRGB(248, 113, 113)
+    local GRAY = Color3.fromRGB(148, 163, 184)
+    while STATE.Running do
+        if STATE.InOldServer then
+            local rem = math.max(0, (Settings.OldServerWaitSeconds or 25) - (os.clock() - STATE.OldServerSince))
+            setIsland(string.format("Old server • Waiting %.0fs", rem), AMBER)
+        elseif STATE.TeleportFailedMsg then
+            setIsland("Server full (772) • Retrying", RED)
+        elseif Settings.AutoFarmBoss and CombatState.Target then
+            setIsland(CombatState.Status, GREEN)
+        elseif V4State.Active then
+            setIsland(V4State.Status, CYAN)
+        elseif LeverState.Active and LeverState.Status ~= "" then
+            local good = LeverState.Status:find("Pulled") or LeverState.Status:find("Blue Gear")
+            setIsland(LeverState.Status, good and GREEN or CYAN)
+        elseif Settings.AutoHop then
+            setIsland(STATE.LastHopText ~= "None" and ("Hop: " .. STATE.LastHopText) or "Scanning Hop Server...", CYAN)
+        else
+            setIsland("Ready • Click to toggle UI", GRAY)
+        end
+        task.wait(0.25)
+    end
+end)
+
+-- Auto Farm Boss loop (with Mirror Portal support & kill notifications)
+task.spawn(function()
+    while STATE.Running do
+        if Settings.AutoFarmBoss then
+            local keys = {}
+            for _, name in ipairs(BOSS_LIST) do
+                if Settings.SelectedBosses[name] and BOSS_NAME_PATTERNS[name] then table.insert(keys, name) end
+            end
+            if #keys > 0 then
+                local m, key, isLive, pos = findBossToFight(keys)
+                if m and pos then
+                    CombatState.Target, CombatState.TargetKey = m, key
+                    local _, r, h = getCharRootHum()
+                    if r and h and h.Health > 0 then
+                        local hover = pos + Vector3.new(0, Settings.HoverHeight or 20, 0)
+                        local dist = (r.Position - hover).Magnitude
+                        local bh = m:FindFirstChildOfClass("Humanoid")
+                        local hpPct = (bh and bh.MaxHealth > 0) and math.floor(bh.Health / bh.MaxHealth * 100) or 100
+                        setFloat(true)
+
+                        if (key == "Dough King" or key == "Cake Prince") and not isInDimensionalShift() then
+                            if tryRequestMirrorEntrance() then
+                                stopMove(); CombatState.AllowTouch = false
+                                CombatState.Status = "Entered Dimensional Shift"
+                            else
+                                local portalPos = getMirrorPortalPos()
+                                local pDist = (r.Position - portalPos).Magnitude
+                                CombatState.AllowTouch = true
+                                CombatState.Status = string.format("Entering %s portal (%.0fm)", key, pDist)
+                                if pDist > 12 then
+                                    CombatState.MoveSpeed = math.clamp(Settings.TweenSpeed or 240, 100, 350)
+                                    CombatState.MoveTarget = portalPos
+                                else
+                                    stopMove()
+                                    r.CFrame = CFrame.new(portalPos) * r.CFrame.Rotation
+                                    task.wait(0.3)
+                                end
+                            end
+                        else
+                            CombatState.AllowTouch = false
+                            CombatState.MoveSpeed = math.clamp(Settings.TweenSpeed or 240, 100, 350)
+                            CombatState.MoveTarget = hover
+                            if dist > 22 then
+                                CombatState.Status = string.format("Flying to %s (%d%% | %.0fm)", m.Name, hpPct, dist)
+                            elseif isLive then
+                                CombatState.Status = string.format("Attacking %s (%d%%)", m.Name, hpPct)
+                                pcall(doFastAttack, m)
+                            else
+                                CombatState.Status = string.format("Approaching %s...", m.Name)
+                            end
+                        end
+                    else
+                        stopMove(); CombatState.Status = "Respawning..."
+                    end
+                else
+                    if CombatState.Target then
+                        local prevName = CombatState.Target.Name
+                        local prevHum = CombatState.Target:FindFirstChildOfClass("Humanoid")
+                        if not CombatState.Target.Parent or (prevHum and prevHum.Health <= 0) then
+                            Fluent:Notify({ Title = "⚔️ Boss Killed!", Content = "Defeated: " .. tostring(prevName), Duration = 5 })
+                        end
+                        CombatState.Target, CombatState.TargetKey = nil, nil
+                        if not LeverState.Active and not V4State.Active then setFloat(false) end
+                    end
+                    CombatState.Status = "No target boss in server"
+                end
+            else
+                if CombatState.Target then CombatState.Target, CombatState.TargetKey = nil, nil end
+                CombatState.Status = "No boss selected"
+            end
+        else
+            if CombatState.Target then
+                CombatState.Target, CombatState.TargetKey = nil, nil
+                if not LeverState.Active and not V4State.Active then setFloat(false) end
+            end
+            CombatState.Status = "Off"
+        end
+
+        local nowUi = os.clock()
+        if CombatState.Status ~= CombatState.LastUiStatus and (nowUi - CombatState.LastUiUpdate) >= 0.25 then
+            CombatState.LastUiStatus, CombatState.LastUiUpdate = CombatState.Status, nowUi
+            FarmStatusParagraph:SetValue(CombatState.Status)
+        end
+
+        local mode = Settings.FastAttackMode or "Smooth"
+        local jitter = (mode == "Max") and 0.008 or 0.015
+        task.wait(math.max(0.06, Settings.AttackDelay or 0.09) + math.random() * jitter)
+    end
+end)
+
+-- Auto Pull Lever / Mirage loop (works day & night, handles despawn -> open panel & hop)
+local function handleMirageDespawn(now)
+    if not LeverState.MirageGoneAt then
+        LeverState.MirageGoneAt = now
+        LeverState.Status = "Mirage gone • Confirming..."
+        return
+    end
+    if (now - LeverState.MirageGoneAt) < 1.5 then return end
+
+    LeverState.DespawnHopTriggered = true
+    LeverState.HadMirage = false
+    LeverState.MirageGoneAt = nil
+    LeverState.Active = false
+    CombatState.Target, CombatState.TargetKey = nil, nil
+    stopMove()
+    pcall(clearMirageEsp)
+    pcall(setFloat, false)
+    markServerVisited(game.JobId)
+    pcall(ensureDynexPanelOpen)
+
+    Settings.AutoHop = true
+    pcall(function() AutoHopToggle:SetValue(true) end)
+    saveSettings()
+
+    LeverState.Status = "Mirage despawned • Hopping..."
+    Fluent:Notify({ Title = "🔄 Mirage Despawned", Content = "Stopped all actions & opened Hop Server.", Duration = 5 })
+
+    local menu = findHopServerMenu()
+    if menu then
+        local rows = scanBossRows(menu)
+        local minC = Settings.RequireMinCount and Settings.MinCount or 0
+        local targetInfo = rows[normalize("Mirage")]
+        if not (targetInfo and (not Settings.RequireMinCount or (targetInfo.count and targetInfo.count >= minC))) then
+            targetInfo = nil
+            for _, b in ipairs(BOSS_LIST) do
+                if Settings.SelectedBosses[b] then
+                    local info = rows[normalize(b)]
+                    if info and (not Settings.RequireMinCount or (info.count and info.count >= minC)) then targetInfo = info; break end
+                end
+            end
+        end
+        if targetInfo then
+            STATE.LastHopText = string.format("%s (%s)", targetInfo.name, tostring(targetInfo.count or "?"))
+            activateGuiButton(targetInfo.button)
+        end
+    end
+end
+
+task.spawn(function()
+    while STATE.Running do
+        local active = false
+        local fightingBoss = (Settings.AutoFarmBoss and CombatState.Target ~= nil)
+
+        if not fightingBoss then
+            local now = os.clock()
+            if Settings.AutoPullLever then
+                local alreadyPulled, v4Info = checkLeverPulled()
+                if alreadyPulled then
+                    LeverState.PulledConfirmed = true
+                    LeverState.V4StatusText = v4Info
+                    if not LeverState.NotifiedPullSuccess then
+                        LeverState.NotifiedPullSuccess = true
+                        Fluent:Notify({
+                            Title = "✅ Lever Already Pulled!",
+                            Content = v4Info and ("V4 Status: " .. v4Info) or "Race V4 is unlocked!",
+                            Duration = 6,
+                        })
+                    end
+                    stopMove()
+                    pcall(clearMirageEsp)
+                    if not CombatState.Target and not V4State.Active then pcall(setFloat, false) end
+                    LeverState.Status = "🟢 Lever Pulled!" .. (v4Info and (" • " .. v4Info) or "")
+                    active = false
+                else
+                active = true
+                local okP, prog = invokeCommF("RaceV4Progress", "Check")
+                local okD, doorOpen = invokeCommF("CheckTempleDoor")
+                if not okP or not okD then
+                    LeverState.Status = "Remote error (CommF_)"
+                elseif prog == 1 then
+                    LeverState.Status = "Step 1: Beginning Race V4..."
+                    if now - LeverState.LastStepTime > 2 then LeverState.LastStepTime = now; invokeCommF("RaceV4Progress", "Begin") end
+                elseif prog == 2 then
+                    local _, r = getCharRootHum()
+                    if r then
+                        if (r.Position - TEMPLE_INSIDE_POS).Magnitude > 500 then
+                            LeverState.Status = "Step 2: Entering Temple..."
+                            invokeCommF("requestEntrance", TEMPLE_ENTRANCE_POS)
+                            flyTo(TEMPLE_INSIDE_POS)
+                        elseif (r.Position - TEMPLE_INSIDE_POS).Magnitude < 25 then
+                            LeverState.Status = "Step 2: Great Tree cycle..."
+                            if now - LeverState.LastStepTime > 3 then
+                                LeverState.LastStepTime = now
+                                invokeCommF("RaceV4Progress", "TeleportBack")
+                                task.wait(0.5)
+                                flyTo(GREAT_TREE_POS)
+                                task.wait(0.8)
+                                invokeCommF("RaceV4Progress", "Teleport")
+                            end
+                        else
+                            flyTo(TEMPLE_INSIDE_POS)
+                        end
+                    end
+                elseif prog == 3 then
+                    LeverState.Status = "Step 3: Continuing Race V4..."
+                    if now - LeverState.LastStepTime > 2 then LeverState.LastStepTime = now; invokeCommF("RaceV4Progress", "Continue") end
+                elseif doorOpen then
+                    local pulled, msg = pullLeverNow()
+                    if pulled and not LeverState.NotifiedPullSuccess then
+                        LeverState.NotifiedPullSuccess = true
+                        Fluent:Notify({ Title = "✅ Pull Lever Success!", Content = "Pulled the lever in Temple of Time.", Duration = 6 })
+                    end
+                    LeverState.Status = pulled and "Lever Pulled!" or msg
+                else
+                    local mPos, mystic = findMirageCenterPos()
+                    if mPos then
+                        LeverState.HadMirage, LeverState.MirageGoneAt, LeverState.DespawnHopTriggered = true, nil, false
+                        local _, r = getCharRootHum()
+                        local dist = r and (r.Position - mPos).Magnitude or 0
+                        local ct = Lighting.ClockTime
+                        local isNight = (ct > 16 or ct < 5)
+                        local gear = mystic and findBlueGear() or nil
+                        if gear and isNight then
+                            if not LeverState.NotifiedGear then
+                                LeverState.NotifiedGear = true
+                                Fluent:Notify({ Title = "⚙️ Blue Gear Found!", Content = "Flying straight to Blue Gear.", Duration = 5 })
+                            end
+                            LeverState.Status = "Flying to Blue Gear..."
+                            flyTo(gear.Position)
+                        else
+                            LeverState.NotifiedGear = false
+                            if flyTo(mPos) then
+                                if isNight then
+                                    LeverState.Status = "On Mirage • Looking at moon..."
+                                    if now - LeverState.LastLookMoon > 2.5 then LeverState.LastLookMoon = now; lookAtMoonAndActivate() end
+                                else
+                                    LeverState.Status = string.format("On Mirage • Waiting night (%.1fh)", ct)
+                                end
+                            else
+                                LeverState.Status = string.format("Flying to Mirage (%.0fm | %.1fh)", dist, ct)
+                            end
+                        end
+                    elseif LeverState.HadMirage and not LeverState.DespawnHopTriggered then
+                        handleMirageDespawn(now)
+                        active = false
+                    else
+                        LeverState.Status = "Waiting for Mirage Island..."
+                    end
+                end
+                end
+            elseif Settings.AutoTeleportMirage then
+                local mPos = findMirageCenterPos()
+                if mPos then
+                    LeverState.HadMirage, LeverState.MirageGoneAt, LeverState.DespawnHopTriggered = true, nil, false
+                    active = true
+                    LeverState.Status = flyTo(mPos) and "Hovering Mirage Island" or "Flying to Mirage..."
+                elseif LeverState.HadMirage and not LeverState.DespawnHopTriggered then
+                    handleMirageDespawn(now)
+                else
+                    LeverState.Status = "No Mirage in server"
+                end
+            end
+        else
+            LeverState.Status = "Paused (fighting boss)"
+        end
+
+        LeverState.Active = active
+        LeverStatusParagraph:SetValue(LeverState.Status)
+        task.wait(0.6)
+    end
+end)
+
+-- Auto V4 loop (Trials, Choose Gear, Train Gear, Activate Race)
+task.spawn(function()
+    while STATE.Running do
+        local doingV4 = false
+        local race = getRaceName()
+        local trialOn = isTrialActive()
+        local now = os.clock()
+
+        if Settings.AutoActivateRace or Settings.AutoTrainGear then
+            if now - V4State.LastAwakenTry > 1.0 then
+                V4State.LastAwakenTry = now
+                pcall(activateRaceAwakening)
+            end
+        end
+
+        if Settings.AutoChooseGear and (now - V4State.LastClockTry > 3.0) then
+            V4State.LastClockTry = now
+            pcall(autoChooseGearStep)
+        end
+
+        if Settings.AutoTrainGear and (now - V4State.LastBuyTry > 3.0) then
+            V4State.LastBuyTry = now
+            if race == "Draco" then invokeCommF("UpgradeRace", "Buy", 2) else invokeCommF("UpgradeRace", "Buy") end
+        end
+
+        if Settings.AutoFinishTrial and not (Settings.AutoFarmBoss and CombatState.Target) and not LeverState.Active then
+            local door = RACE_DOORS[race]
+            if door then
+                doingV4 = true
+                local map = Workspace:FindFirstChild("Map")
+                local enemies = Workspace:FindFirstChild("Enemies")
+                local _, r = getCharRootHum()
+
+                if trialOn and r then
+                    if race == "Mink" and map and map:FindFirstChild("MinkTrial") then
+                        local ceil = map.MinkTrial:FindFirstChild("Ceiling")
+                        if ceil and (ceil.Position - r.Position).Magnitude <= 500 then
+                            V4State.Status = "Mink Trial • Flying to exit"
+                            flyTo(ceil.Position + Vector3.new(0, -5, 0))
+                        end
+                    elseif race == "Skypiea" and map and map:FindFirstChild("SkyTrial") then
+                        local fin = map.SkyTrial:FindFirstChild("Model") and map.SkyTrial.Model:FindFirstChild("FinishPart")
+                        if fin and (fin.Position - r.Position).Magnitude <= 1000 then
+                            V4State.Status = "Sky Trial • Flying to finish"
+                            flyTo(fin.Position)
+                        end
+                    elseif race == "Cyborg" and map and map:FindFirstChild("CyborgTrial") then
+                        local fl = map.CyborgTrial:FindFirstChild("Floor")
+                        if fl and (fl.Position - r.Position).Magnitude <= 250 then
+                            V4State.Status = "Cyborg Trial • Hovering safely"
+                            flyTo(fl.Position + Vector3.new(0, 180, 0))
+                        end
+                    elseif (race == "Human" or race == "Ghoul") and map then
+                        local trialFolder = map:FindFirstChild(race .. "Trial")
+                        local spawn = trialFolder and trialFolder:FindFirstChild("BossSpawn")
+                        if spawn and enemies and (r.Position - spawn.Position).Magnitude <= 250 then
+                            local target
+                            for _, ch in ipairs(enemies:GetChildren()) do
+                                local h = ch:FindFirstChildOfClass("Humanoid")
+                                local p = ch:FindFirstChild("HumanoidRootPart")
+                                if h and p and h.Health > 0 and (p.Position - spawn.Position).Magnitude <= 200 then
+                                    target = ch; break
+                                end
+                            end
+                            if target then
+                                V4State.Status = race .. " Trial • Fighting " .. target.Name
+                                local tp = getModelPos(target)
+                                if tp then flyTo(tp + Vector3.new(0, Settings.HoverHeight or 20, 0)) end
+                                pcall(doFastAttack, target)
+                            end
+                        end
+                    elseif race == "Fishman" and map and map:FindFirstChild("FishmanTrial") then
+                        local sbFolder = Workspace:FindFirstChild("SeaBeasts")
+                        local wo = Workspace:FindFirstChild("_WorldOrigin")
+                        local water = wo and wo:FindFirstChild("Locations") and wo.Locations:FindFirstChild("Trial of Water")
+                        if sbFolder and water then
+                            for _, sb in ipairs(sbFolder:GetChildren()) do
+                                local hp = sb:FindFirstChild("Health")
+                                local sp = sb:FindFirstChild("HumanoidRootPart")
+                                if sb.Name:find("SeaBeast") and hp and sp and hp.Value > 0 and (sp.Position - water.Position).Magnitude <= 1500 then
+                                    V4State.Status = "Fishman Trial • Hovering Sea Beast"
+                                    flyTo(sp.Position + Vector3.new(0, 150, 5))
+                                    break
+                                end
+                            end
+                        end
+                    end
+                else
+                    V4State.Status = string.format("Going to %s door...", race)
+                    flyTo(door)
+                end
+            else
+                V4State.Status = "Unsupported race: " .. tostring(race)
+            end
+        else
+            local v4Extra = LeverState.V4StatusText and (" | " .. LeverState.V4StatusText) or ""
+            V4State.Status = string.format("Race: %s | Trial: %s%s", race ~= "" and race or "?", trialOn and "Active" or "Idle", v4Extra)
+        end
+
+        V4State.Active = doingV4
+        V4StatusParagraph:SetValue(V4State.Status)
+        task.wait(0.25)
+    end
+end)
+
+-- Main Auto Hop loop
+task.spawn(function()
+    while STATE.Running do
+        local currentFound = detectCurrentServerTargets()
+        local foundAll, matched = {}, {}
+        for _, name in ipairs(BOSS_LIST) do
+            if currentFound[name] then
+                table.insert(foundAll, type(currentFound[name]) == "string" and currentFound[name] or name)
+                if Settings.SelectedBosses[name] then table.insert(matched, name) end
+            end
+        end
+        CurrentServerParagraph:SetValue(#foundAll > 0 and ("Found: " .. table.concat(foundAll, ", ")) or "None")
+
+        local hold = Settings.StopWhenBossFound and #matched > 0
+        local waitGone = false
+        local waitInit = (os.clock() - STATE.StartTime) < (Settings.InitialCheckDelay or 3.0)
+
+        if hold then
+            STATE.WasHoldingBoss, STATE.BossGoneAt = true, nil
+            local key = table.concat(matched, "|")
+            if key ~= STATE.LastFoundNotifyKey then
+                STATE.LastFoundNotifyKey = key
+                Fluent:Notify({ Title = "Target Found!", Content = "Holding server: " .. table.concat(matched, ", "), Duration = 5 })
+            end
+        else
+            STATE.LastFoundNotifyKey = ""
+            if STATE.WasHoldingBoss then
+                if not STATE.BossGoneAt then STATE.BossGoneAt = os.clock() end
+                if (os.clock() - STATE.BossGoneAt) < (Settings.AfterBossGoneDelay or 2.0) then
+                    waitGone = true
+                else
+                    STATE.WasHoldingBoss, STATE.BossGoneAt = false, nil
+                end
+            end
+        end
+
+        local pauseHop = hold or waitGone or (Settings.StopWhenBossFound and waitInit)
+        local menu = findHopServerMenu()
+        local now = os.clock()
+
+        if (Settings.AutoHop or (Settings.AutoPullLever and Settings.SelectedBosses["Mirage"])) and not pauseHop then
+            if not menu and Settings.AutoOpenDynex and (now - STATE.LastOpenAttempt) >= (Settings.OpenRetryCooldown or 8.0) then
+                STATE.LastOpenAttempt = now
+                pcall(openDynexHopMenu)
+            elseif menu then
+                local panel = menu:FindFirstChildOfClass("Frame")
+                if panel and not panel.Visible and (now - STATE.LastPanelOpenTry) >= 4.0 then
+                    STATE.LastPanelOpenTry = now
+                    pcall(ensureDynexPanelOpen)
+                end
+            end
+        end
+
+        if menu then
+            local rows = scanBossRows(menu)
+            local lines, totalSel = {}, 0
+            for _, name in ipairs(BOSS_LIST) do
+                local info = rows[normalize(name)]
+                if Settings.SelectedBosses[name] and info and info.count then totalSel += info.count end
+                table.insert(lines, string.format("%s %s: %s", Settings.SelectedBosses[name] and "🟢" or "⚪", name, info and info.count ~= nil and tostring(info.count) or "-"))
+            end
+            LiveCountsParagraph:SetValue(table.concat(lines, "\n"))
+
+            local statusBase = string.format("Panel: %s\nErrors closed: %d | Last: %s", menu.Enabled and "Open" or "Hidden", STATE.DismissCount, STATE.LastHopText)
+
+            if STATE.InOldServer and not hold then
+                if not STATE.OldServerRefCount then STATE.OldServerRefCount = totalSel end
+                local waitSecs = Settings.OldServerWaitSeconds or 25
+                local elapsed = now - STATE.OldServerSince
+                local prevRef = STATE.OldServerRefCount or 0
+                if totalSel > prevRef or elapsed >= waitSecs then
+                    STATE.InOldServer, STATE.OldServerRefCount, STATE.OldServerNotified = false, nil, false
+                    if totalSel > prevRef then
+                        Fluent:Notify({ Title = "New Server Available", Content = "Resuming Auto Hop.", Duration = 3 })
+                    end
+                else
+                    if not STATE.OldServerNotified then
+                        STATE.OldServerNotified = true
+                        Fluent:Notify({ Title = "Old Server Detected", Content = string.format("Pausing %ds for a new server.", waitSecs), Duration = 4 })
+                    end
+                    StatusParagraph:SetValue(statusBase .. string.format("\nOld server • Waiting %.0fs", waitSecs - elapsed))
+                end
+            end
+
+            if hold then
+                STATE.InOldServer = false
+                StatusParagraph:SetValue(statusBase .. "\nHolding: " .. table.concat(matched, ", "))
+            elseif waitGone then
+                StatusParagraph:SetValue(statusBase .. string.format("\nTarget gone • Waiting %.1fs", math.max(0, (Settings.AfterBossGoneDelay or 2) - (os.clock() - STATE.BossGoneAt))))
+            elseif Settings.StopWhenBossFound and waitInit then
+                StatusParagraph:SetValue(statusBase .. string.format("\nChecking server (%.1fs)...", math.max(0, (Settings.InitialCheckDelay or 3) - (os.clock() - STATE.StartTime))))
+            elseif STATE.InOldServer then
+                -- Waiting for new server
+            elseif Settings.AutoHop then
+                local anySel, hopped = false, false
+                local minC = Settings.RequireMinCount and Settings.MinCount or 0
+                for _, name in ipairs(BOSS_LIST) do
+                    if Settings.SelectedBosses[name] then
+                        anySel = true
+                        local info = rows[normalize(name)]
+                        if info and (not Settings.RequireMinCount or (info.count and info.count >= minC)) then
+                            markServerVisited(game.JobId)
+                            STATE.TeleportFailedMsg = nil
+                            STATE.LastHopText = string.format("%s (%s)", info.name, tostring(info.count or "?"))
+                            StatusParagraph:SetValue(statusBase .. "\nHopping: " .. STATE.LastHopText)
+                            activateGuiButton(info.button)
+                            hopped = true
+                            break
+                        end
+                    end
+                end
+                if not anySel then
+                    StatusParagraph:SetValue(statusBase .. "\nNo target selected")
+                elseif not hopped then
+                    StatusParagraph:SetValue(statusBase .. "\nWaiting for target (> 0)...")
+                else
+                    local waited, cd, fcd = 0, Settings.ClickCooldown or 3.5, Settings.FullServerCooldown or 2.0
+                    while STATE.Running and Settings.AutoHop and waited < cd do
+                        if STATE.TeleportFailedMsg then
+                            STATE.TeleportFailedMsg = nil
+                            StatusParagraph:SetValue(statusBase .. string.format("\nServer full (772) • Retry in %.1fs", fcd))
+                            task.wait(fcd)
+                            break
+                        end
+                        task.wait(0.2); waited += 0.2
+                    end
+                end
+            else
+                StatusParagraph:SetValue(statusBase .. "\nAuto Hop: Off")
+            end
+        else
+            LiveCountsParagraph:SetValue("Waiting for Hop Server panel...")
+            StatusParagraph:SetValue(string.format("Panel: Not found\nErrors closed: %d", STATE.DismissCount))
+        end
+
+        task.wait(Settings.ScanInterval or 0.5)
+    end
+end)
