@@ -1790,11 +1790,12 @@ islandText.TextTruncate = Enum.TextTruncate.AtEnd
 islandText.Parent = islandBtn
 
 local function setIsland(text, color)
+    if not toggleGui or not toggleGui.Parent then return end
     if islandText and islandText.Text ~= text then islandText.Text = text end
     if islandDot and color then islandDot.BackgroundColor3 = color end
 end
 
-islandBtn.MouseButton1Click:Connect(function()
+local islandClickConn = islandBtn.MouseButton1Click:Connect(function()
     pcall(function() if Window.Minimize then Window:Minimize() end end)
 end)
 
@@ -1811,11 +1812,20 @@ local idleConn = LocalPlayer.Idled:Connect(function()
     pcall(function() VirtualUser:CaptureController(); VirtualUser:ClickButton2(Vector2.new()) end)
 end)
 
-local function cleanup()
-    if not STATE.Running then return end
+local unloadConns = {}
+local isCleaningUp = false
+
+local function cleanup(fromFluent)
+    if isCleaningUp then return end
+    isCleaningUp = true
     STATE.Running = false
+    if islandClickConn then islandClickConn:Disconnect(); islandClickConn = nil end
     if teleportConn then teleportConn:Disconnect(); teleportConn = nil end
     if idleConn then idleConn:Disconnect(); idleConn = nil end
+    for _, c in ipairs(unloadConns) do
+        pcall(function() c:Disconnect() end)
+    end
+    unloadConns = {}
     if CombatState.SteppedConn then CombatState.SteppedConn:Disconnect(); CombatState.SteppedConn = nil end
     if CombatState.HeartbeatConn then CombatState.HeartbeatConn:Disconnect(); CombatState.HeartbeatConn = nil end
     CombatState.Target, CombatState.TargetKey = nil, nil
@@ -1823,13 +1833,41 @@ local function cleanup()
     pcall(clearMirageEsp)
     pcall(setFloat, false)
     pcall(function() if toggleGui then toggleGui:Destroy() end end)
+    toggleGui, islandBtn, islandDot, islandText = nil, nil, nil, nil
+    destroyDuplicateGuis()
     for _, g in ipairs(ownedFluentGuis) do
         pcall(function() g:Destroy() end)
     end
-    pcall(function() Fluent:Destroy() end)
+    if not fromFluent then
+        pcall(function()
+            if Fluent and not Fluent.Unloaded then Fluent:Destroy() end
+        end)
+    end
     if typeof(getgenv) == "function" and getgenv()._BossHopperRunId == RUN_ID then
         getgenv()._BossHopperCleanup = nil
     end
+end
+
+-- Ensure closing/deleting the Fluent UI via X button also removes Dynamic Island & stops loops
+pcall(function()
+    if Fluent and Fluent.OnUnload and typeof(Fluent.OnUnload.Connect) == "function" then
+        table.insert(unloadConns, Fluent.OnUnload:Connect(function() cleanup(true) end))
+    end
+end)
+pcall(function()
+    if Fluent and Fluent.PostUnload and typeof(Fluent.PostUnload.Connect) == "function" then
+        table.insert(unloadConns, Fluent.PostUnload:Connect(function() cleanup(true) end))
+    end
+end)
+for _, g in ipairs(ownedFluentGuis) do
+    pcall(function()
+        table.insert(unloadConns, g.Destroying:Connect(function() cleanup(true) end))
+    end)
+    pcall(function()
+        table.insert(unloadConns, g.AncestryChanged:Connect(function(_, parent)
+            if not parent then cleanup(true) end
+        end))
+    end)
 end
 
 if typeof(getgenv) == "function" then
