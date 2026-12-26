@@ -1315,13 +1315,19 @@ for _, root in ipairs(getOwnedGuiRoots()) do
     end
 end
 
+local vp = Workspace.CurrentCamera and Workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+local winW = math.clamp(math.floor(vp.X - 36), 460, 560)
+local winH = math.clamp(math.floor(vp.Y - 90), 340, 440)
+if vp.X > 0 and vp.X < 496 then winW = math.max(360, math.floor(vp.X - 24)) end
+if vp.Y > 0 and vp.Y < 430 then winH = math.max(260, math.floor(vp.Y - 56)) end
+
 local Window = Fluent:CreateWindow({
     Title = "Boss Hopper",
     SubTitle = "Blox Fruits",
     TabWidth = 125,
-    Size = UDim2.fromOffset(540, 410),
-    Resize = true,
-    MinSize = Vector2.new(460, 340),
+    Size = UDim2.fromOffset(winW, winH),
+    Resize = false, -- In Fluent Renewed, Resize=true scales Size by ViewportSize/1920x1080 and shrinks the UI!
+    MinSize = Vector2.new(math.min(460, winW), math.min(340, winH)),
     Acrylic = false,
     Theme = Settings.Theme or "Dark",
     MinimizeKey = Enum.KeyCode.RightControl,
@@ -1726,8 +1732,8 @@ end
 local islandBtn = Instance.new("TextButton")
 islandBtn.Name = "DynamicIsland"
 islandBtn.AnchorPoint = Vector2.new(0.5, 0)
-islandBtn.Size = UDim2.fromOffset(290, 34)
-islandBtn.Position = UDim2.new(0.5, 0, 0, 12)
+islandBtn.Size = UDim2.fromOffset(260, 30)
+islandBtn.Position = UDim2.new(0.5, 0, 0, 8)
 islandBtn.BackgroundColor3 = Color3.fromRGB(12, 14, 20)
 islandBtn.BackgroundTransparency = 0.08
 islandBtn.BorderSizePixel = 0
