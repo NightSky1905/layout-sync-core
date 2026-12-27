@@ -243,12 +243,23 @@ local BOSS_LIST = {
     "Dough King",
     "Darkbeard",
     "Cursed Captain",
+    "Tyrant of the Skies",
+    "Cake Prince",
+    "Cake Queen",
+    "Elite Hunter",
+    "Soul Reaper",
+    "Longma",
+    "Leviathan",
+    "Terror Shark",
 }
 
 local BOSS_NAME_ALIASES = {
     ["Fullmoon"] = "Full Moon",
     ["Mirage"] = "Mirage Island",
     ["Rip_indra"] = "rip_indra True Form",
+    ["Tyrant Of the Sky"] = "Tyrant of the Skies",
+    ["Tyrant of the Sky"] = "Tyrant of the Skies",
+    ["Terrorshark"] = "Terror Shark",
 }
 
 local BOSS_NAME_PATTERNS = {
@@ -256,10 +267,13 @@ local BOSS_NAME_PATTERNS = {
     ["Dough King"] = { "dough king" },
     ["Darkbeard"] = { "darkbeard" },
     ["Cursed Captain"] = { "cursed captain" },
-    ["Tyrant Of the Sky"] = { "tyrant of the skies", "tyrant of the sky" },
+    ["Tyrant of the Skies"] = { "tyrant of the skies", "tyrant of the sky" },
     ["Cake Prince"] = { "cake prince" },
     ["Cake Queen"] = { "cake queen" },
     ["Elite Hunter"] = { "diablo", "deandre", "urban" },
+    ["Soul Reaper"] = { "soul reaper" },
+    ["Longma"] = { "longma" },
+    ["Terror Shark"] = { "terrorshark", "terror shark" },
 }
 
 local FULL_MOON_TEXTURE_ID = "9709149431"
@@ -976,21 +990,31 @@ local function pickBestApiServer(data, preferredKey)
     local maxP = tonumber(Settings.MaxPlayers) or 11
     local filterSea = Settings.FilterSameSea ~= false
 
+    local function canonicalBossKey(name)
+        if type(name) ~= "string" then return "" end
+        local mapped = BOSS_NAME_ALIASES[name]
+        if mapped then return normalize(mapped) end
+        local n = normalize(name)
+        for alias, canon in pairs(BOSS_NAME_ALIASES) do
+            if normalize(alias) == n then return normalize(canon) end
+        end
+        return n
+    end
+
     local want = {}
     if preferredKey then
-        want[normalize(preferredKey)] = true
+        want[canonicalBossKey(preferredKey)] = true
     else
         for k, v in pairs(Settings.SelectedBosses or {}) do
             if v then
-                local canonical = BOSS_NAME_ALIASES[k] or k
-                want[normalize(canonical)] = true
+                want[canonicalBossKey(k)] = true
             end
         end
     end
 
     local candidates = {}
     for cat, list in pairs(data) do
-        if type(list) == "table" and want[normalize(cat)] then
+        if type(list) == "table" and want[canonicalBossKey(cat)] then
             for _, s in ipairs(list) do
                 if type(s) == "table" then
                     local jid = tostring(s.job_id or ""):match("^%s*(.-)%s*$")
@@ -1051,25 +1075,49 @@ local function buildApiSummaryLines(data)
     if type(data) ~= "table" then return "Waiting for API..." end
     local mySea = getSeaNumber(game.PlaceId)
     local filterSea = Settings.FilterSameSea ~= false
-    local seen, ordered = {}, {}
-    for _, name in ipairs(BOSS_LIST) do
-        seen[normalize(name)] = true
-        table.insert(ordered, name)
+    local function canonKey(name)
+        if type(name) ~= "string" then return "" end
+        local n = normalize(name)
+        for alias, canon in pairs(BOSS_NAME_ALIASES) do
+            if normalize(alias) == n then return normalize(canon) end
+        end
+        return n
     end
-    for cat in pairs(data) do
-        local nc = normalize(cat)
-        if not seen[nc] then
-            seen[nc] = true
+
+    local seen, ordered, grouped = {}, {}, {}
+    for _, name in ipairs(BOSS_LIST) do
+        local k = canonKey(name)
+        if not seen[k] then
+            seen[k] = true
+            table.insert(ordered, name)
+            grouped[k] = {}
+        end
+    end
+    for cat, list in pairs(data) do
+        local k = canonKey(cat)
+        if not seen[k] then
+            seen[k] = true
             table.insert(ordered, cat)
+            grouped[k] = {}
+            -- Auto-add any new API boss/event to BOSS_LIST & dropdown
+            table.insert(BOSS_LIST, cat)
+            if STATE.TargetsDropdown and typeof(STATE.TargetsDropdown.Refresh) == "function" then
+                pcall(function() STATE.TargetsDropdown:Refresh(BOSS_LIST) end)
+            end
+        end
+        if type(list) == "table" then
+            for _, s in ipairs(list) do
+                if type(s) == "table" then table.insert(grouped[k], s) end
+            end
         end
     end
     local lines = {}
     for _, name in ipairs(ordered) do
-        local list = data[name]
+        local list = grouped[canonKey(name)]
         local cnt, bestEnds = 0, 0
         if type(list) == "table" then
             for _, s in ipairs(list) do
-                if type(s) == "table" and ((not filterSea) or getSeaNumber(s.place) == mySea) then
+                if (not filterSea) or getSeaNumber(s.place) == mySea then
                     cnt += 1
                     local e = tonumber(s.ends_in) or 0
                     if e > bestEnds then bestEnds = e end
@@ -1735,7 +1783,7 @@ local defaultSelectedList = {}
 for _, b in ipairs(BOSS_LIST) do
     if Settings.SelectedBosses[b] then table.insert(defaultSelectedList, b) end
 end
-Tabs.Main:Dropdown({
+STATE.TargetsDropdown = Tabs.Main:Dropdown({
     Title = "Targets",
     Values = BOSS_LIST,
     Value = defaultSelectedList,
