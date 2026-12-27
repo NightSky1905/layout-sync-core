@@ -234,22 +234,25 @@ end
 -- ============================================================================
 
 local BOSS_LIST = {
-    "Fullmoon",
-    "Mirage",
-    "Rip_indra",
+    "Full Moon",
+    "Mirage Island",
+    "Kitsune Island",
+    "Prehistoric Island",
+    "Frozen Dimension",
+    "rip_indra True Form",
     "Dough King",
     "Darkbeard",
     "Cursed Captain",
-    "Tyrant Of the Sky",
-    "Cake Prince",
-    "Cake Queen",
-    "Elite Hunter",
-    "Raid Castle",
-    "Near4Hours",
+}
+
+local BOSS_NAME_ALIASES = {
+    ["Fullmoon"] = "Full Moon",
+    ["Mirage"] = "Mirage Island",
+    ["Rip_indra"] = "rip_indra True Form",
 }
 
 local BOSS_NAME_PATTERNS = {
-    ["Rip_indra"] = { "rip_indra true form", "rip_indra" },
+    ["rip_indra True Form"] = { "rip_indra true form", "rip_indra" },
     ["Dough King"] = { "dough king" },
     ["Darkbeard"] = { "darkbeard" },
     ["Cursed Captain"] = { "cursed captain" },
@@ -287,18 +290,18 @@ local RACE_DOORS = {
     Mink = Vector3.new(29020.66, 14889.427, -379.268),
 }
 
-local DEFAULT_DYNEX_LOADER = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/dnhatdz/Dynexhub/refs/heads/main/loader.lua"))()'
+local DEFAULT_HOP_API_URL = "http://163.61.183.164:8080"
 
 local STATS_LIST = { "Melee", "Defense", "Sword", "Gun", "Demon Fruit" }
 
 local DEFAULT_SETTINGS = {
     SelectedBosses = { ["Dough King"] = true },
     AutoHop = false,
-    AutoOpenDynex = true,
-    DynexScriptUrl = DEFAULT_DYNEX_LOADER,
-    OpenRetryCooldown = 8.0,
-    RequireMinCount = true,
-    MinCount = 1,
+    HopApiUrl = DEFAULT_HOP_API_URL,
+    HopKey = "",
+    ApiPollInterval = 5.0,
+    MaxPlayers = 11,
+    FilterSameSea = true,
     ScanInterval = 0.5,
     ClickCooldown = 3.5,
     FullServerCooldown = 2.0,
@@ -368,8 +371,10 @@ local function loadSettings()
     if extCfg then
         local extTeam = normalizeTeamName(extCfg.Team or extCfg.PreferredTeam)
         if extTeam then cfg.PreferredTeam = extTeam end
+        local extKey = extCfg.HopKey or extCfg.HOP_KEY or extCfg.Key
+        if type(extKey) == "string" and extKey ~= "" then cfg.HopKey = extKey end
         for k, v in pairs(extCfg) do
-            if k == "Team" or k == "PreferredTeam" then
+            if k == "Team" or k == "PreferredTeam" or k == "HopKey" or k == "HOP_KEY" or k == "Key" then
                 -- handled above
             elseif (k == "SelectedBosses" or k == "AutoStatsTargets") and type(v) == "table" then
                 cfg[k] = {}
@@ -382,8 +387,18 @@ local function loadSettings()
         end
     end
 
-    if type(cfg.DynexScriptUrl) ~= "string" or cfg.DynexScriptUrl:match("^%s*$") then
-        cfg.DynexScriptUrl = DEFAULT_DYNEX_LOADER
+    -- Migrate old Dynex target aliases cleanly to Lucious Hub names
+    local migrated = {}
+    for bk, bv in pairs(cfg.SelectedBosses or {}) do
+        if bv then
+            local canonical = BOSS_NAME_ALIASES[bk] or bk
+            migrated[canonical] = true
+        end
+    end
+    cfg.SelectedBosses = migrated
+
+    if type(cfg.HopApiUrl) ~= "string" or cfg.HopApiUrl:match("^%s*$") then
+        cfg.HopApiUrl = DEFAULT_HOP_API_URL
     end
 
     -- Migrate old Fluent Renewed theme names to WindUI Mellowsi
@@ -496,8 +511,11 @@ local STATE = {
     LastDismissTime = 0,
     DismissCount = 0,
     LastHopText = "None",
-    LastOpenAttempt = 0,
-    LastPanelOpenTry = 0,
+    ApiData = {},
+    ApiStatusText = "Waiting for API...",
+    LastApiFetch = 0,
+    LastTeleportedJobId = nil,
+    FailedJobs = {},
     LastFoundNotifyKey = "",
     WasHoldingBoss = false,
     BossGoneAt = nil,
@@ -850,7 +868,15 @@ local function detectCurrentServerTargets()
         end
     end
 
-    if findMirageCenterPos() then mark("Mirage", "Mirage Island") end
+    if findMirageCenterPos() then mark("Mirage Island", "Mirage Island") end
+    local mapObj = Workspace:FindFirstChild("Map")
+    local wo = Workspace:FindFirstChild("_WorldOrigin")
+    local locs = wo and wo:FindFirstChild("Locations")
+    for _, islandName in ipairs({ "Kitsune Island", "Prehistoric Island", "Frozen Dimension" }) do
+        if (mapObj and mapObj:FindFirstChild(islandName)) or (locs and locs:FindFirstChild(islandName)) then
+            mark(islandName, islandName)
+        end
+    end
 
     local mp = Lighting:GetAttribute("MoonPhase")
     local sky = Lighting:FindFirstChild("FantasySky") or Lighting:FindFirstChild("Sky") or Lighting:FindFirstChildWhichIsA("Sky")
@@ -859,121 +885,202 @@ local function detectCurrentServerTargets()
     local holdStart = math.clamp(tonumber(Settings.FullMoonHoldStart) or 15, 6, 18)
     if mp == 5 or fmTex then
         if ct >= 18 or ct <= 5.5 then
-            mark("Fullmoon", string.format("Full Moon (%.1fh)", ct))
+            mark("Full Moon", string.format("Full Moon (%.1fh)", ct))
         elseif ct >= holdStart then
             local secs = math.max(0, math.floor((18 - ct) * 60))
-            mark("Fullmoon", string.format("Full Moon Soon (%.1fh • ~%dm%02ds)", ct, math.floor(secs / 60), secs % 60))
+            mark("Full Moon", string.format("Full Moon Soon (%.1fh • ~%dm%02ds)", ct, math.floor(secs / 60), secs % 60))
         end
     end
     return found
 end
 
 -- ============================================================================
--- DYNEX HOP SERVER PANEL & ERROR 772 HANDLER
+-- LUCIOUS HUB HTTP API HOPPER & ERROR 772 HANDLER
 -- ============================================================================
 
-local function findHopServerMenu()
-    for _, root in ipairs(getUiRoots()) do
-        local menu = root:FindFirstChild("DynexHopServerMenu")
-        if menu and menu:IsA("ScreenGui") then return menu end
+local function getSeaNumber(placeId)
+    local p = tostring(placeId or "")
+    if p == "2753915549" then return 1 end
+    if p == "4442272629" or p == "4442272183" or p == "79091703265657" then return 2 end
+    return 3
+end
+
+local function httpRequestRaw(url)
+    local reqFn = (typeof(request) == "function" and request)
+        or (typeof(http_request) == "function" and http_request)
+        or (syn and typeof(syn.request) == "function" and syn.request)
+        or (http and typeof(http.request) == "function" and http.request)
+    if reqFn then
+        local ok, res = pcall(reqFn, { Url = url, Method = "GET" })
+        if ok and type(res) == "table" then
+            local code = tonumber(res.StatusCode or res.Status) or 0
+            return code, tostring(res.Body or "")
+        end
     end
-    for _, root in ipairs(getUiRoots()) do
-        for _, ch in ipairs(root:GetChildren()) do
-            if ch:IsA("ScreenGui") and ch.Name ~= "RealKid Hub" and ch.Name ~= "BossHopperToggleGui" and ch:GetAttribute("BossHopperOwned") ~= true and not ch.Name:find("FluentRenewed", 1, true) and not ch.Name:find("WindUI", 1, true) then
-                for _, obj in ipairs(ch:GetDescendants()) do
-                    if obj:IsA("TextLabel") then
-                        local norm = normalize(obj.Text)
-                        if norm == "hop server" or norm:match("^hop server%s*[•·%-]") then return ch end
+    local okG, body = pcall(function() return game:HttpGetAsync(url) end)
+    if not okG or type(body) ~= "string" then
+        okG, body = pcall(function() return game:HttpGet(url) end)
+    end
+    if okG and type(body) == "string" then
+        return 200, body
+    end
+    return 0, ""
+end
+
+local function fetchHopApiData(force)
+    local now = os.clock()
+    local interval = math.max(2, tonumber(Settings.ApiPollInterval) or 5)
+    if not force and (now - (STATE.LastApiFetch or 0)) < interval then
+        return STATE.ApiData, STATE.ApiStatusText
+    end
+    STATE.LastApiFetch = now
+
+    local key = tostring(Settings.HopKey or ""):match("^%s*(.-)%s*$")
+    if key == "" then
+        STATE.ApiData = {}
+        STATE.ApiStatusText = "Missing Hop Key (set in Settings or Config.HopKey)"
+        return STATE.ApiData, STATE.ApiStatusText
+    end
+
+    local base = tostring(Settings.HopApiUrl or DEFAULT_HOP_API_URL):match("^%s*(.-)%s*$"):gsub("/+$", "")
+    if base == "" then base = DEFAULT_HOP_API_URL end
+    local encodedKey = HttpService:UrlEncode(key)
+    local url = string.format("%s/all?k=%s&_t=%d", base, encodedKey, os.time())
+    local status, body = httpRequestRaw(url)
+
+    if status == 401 then
+        STATE.ApiData = {}
+        STATE.ApiStatusText = "Invalid HOP_KEY (HTTP 401)"
+        return STATE.ApiData, STATE.ApiStatusText
+    elseif status < 200 or status >= 300 or body == "" then
+        STATE.ApiStatusText = status > 0 and ("API HTTP " .. tostring(status)) or "API unreachable"
+        return STATE.ApiData, STATE.ApiStatusText
+    end
+
+    local okD, dec = pcall(function() return HttpService:JSONDecode(body) end)
+    if not okD or type(dec) ~= "table" then
+        STATE.ApiStatusText = "Invalid JSON response"
+        return STATE.ApiData, STATE.ApiStatusText
+    end
+
+    STATE.ApiData = dec
+    STATE.ApiStatusText = "Online"
+    return dec, "Online"
+end
+
+local function pickBestApiServer(data, preferredKey)
+    if type(data) ~= "table" then return nil end
+    local nowC = os.clock()
+    local myJob = tostring(game.JobId or "")
+    local mySea = getSeaNumber(game.PlaceId)
+    local maxP = tonumber(Settings.MaxPlayers) or 11
+    local filterSea = Settings.FilterSameSea ~= false
+
+    local want = {}
+    if preferredKey then
+        want[normalize(preferredKey)] = true
+    else
+        for k, v in pairs(Settings.SelectedBosses or {}) do
+            if v then
+                local canonical = BOSS_NAME_ALIASES[k] or k
+                want[normalize(canonical)] = true
+            end
+        end
+    end
+
+    local candidates = {}
+    for cat, list in pairs(data) do
+        if type(list) == "table" and want[normalize(cat)] then
+            for _, s in ipairs(list) do
+                if type(s) == "table" then
+                    local jid = tostring(s.job_id or ""):match("^%s*(.-)%s*$")
+                    local players = tonumber(s.players) or 0
+                    local endsIn = tonumber(s.ends_in)
+                    local placeNum = tonumber(s.place) or game.PlaceId
+                    local failedUntil = STATE.FailedJobs[jid] or 0
+                    local seaOk = (not filterSea) or (getSeaNumber(placeNum) == mySea)
+                    local timeOk = (endsIn == nil) or (endsIn > 10)
+                    if jid ~= "" and jid ~= myJob and not isServerVisited(jid) and nowC >= failedUntil and seaOk and players < maxP and timeOk then
+                        table.insert(candidates, {
+                            category = cat,
+                            job_id = jid,
+                            place = placeNum,
+                            players = players,
+                            reports = tonumber(s.reports) or 0,
+                            ends_in = endsIn or 0,
+                        })
                     end
                 end
             end
         end
     end
-    return nil
-end
 
-local function ensureDynexPanelOpen()
-    local menu = findHopServerMenu()
-    if menu then
-        local panel = menu:FindFirstChildOfClass("Frame")
-        if panel and panel.Visible then return true end
-        local pillBtn = menu:FindFirstChildOfClass("TextButton")
-        if not pillBtn then
-            for _, d in ipairs(menu:GetDescendants()) do
-                if d:IsA("TextButton") then
-                    local lbl = d:FindFirstChildWhichIsA("TextLabel", true)
-                    if lbl and normalize(lbl.Text) == "hop server" then pillBtn = d; break end
-                end
-            end
-        end
-        if pillBtn then activateGuiButton(pillBtn); task.wait(0.25); return true end
-        if panel then panel.Visible = true; return true end
-        return false
-    end
-
-    for _, root in ipairs(getUiRoots()) do
-        local cmdUi = root:FindFirstChild("DN_DynexCommandUI")
-        if cmdUi then
-            for _, d in ipairs(cmdUi:GetDescendants()) do
-                if d:IsA("TextButton") then
-                    local lbl = d:FindFirstChildWhichIsA("TextLabel", true)
-                    local txt = lbl and normalize(lbl.Text) or normalize(d.Text)
-                    if txt == "hop server" then
-                        activateGuiButton(d)
-                        local t0 = os.clock()
-                        while not findHopServerMenu() and (os.clock() - t0) < 2.0 do task.wait(0.15) end
-                        return findHopServerMenu() ~= nil
-                    end
-                end
-            end
-        end
-    end
-    return false
-end
-
-local function openDynexHopMenu()
-    if ensureDynexPanelOpen() then return true end
-    local url = tostring(Settings.DynexScriptUrl or ""):match("^%s*(.-)%s*$")
-    if url == "" then url = DEFAULT_DYNEX_LOADER end
-    local extracted = url:match([["(https?://[^"]+)"]]) or url:match([['(https?://[^']+)']]) or url:match("(https?://%S+)")
-    if not extracted then return false end
-    local okG, code = pcall(function() return game:HttpGetAsync(extracted) end)
-    if not okG or type(code) ~= "string" or code == "" then
-        okG, code = pcall(function() return game:HttpGet(extracted) end)
-    end
-    if not okG or type(code) ~= "string" or code == "" then return false end
-    local fn = loadstring(code)
-    if not fn then return false end
-    task.spawn(function()
-        pcall(fn)
-        local t0 = os.clock()
-        while STATE.Running and (os.clock() - t0) < 8 do
-            if ensureDynexPanelOpen() then return end
-            task.wait(0.35)
-        end
+    if #candidates == 0 then return nil end
+    table.sort(candidates, function(a, b)
+        if a.ends_in ~= b.ends_in then return a.ends_in > b.ends_in end
+        if a.reports ~= b.reports then return a.reports > b.reports end
+        return a.players < b.players
     end)
-    return true
+    return candidates[1]
 end
 
-local function scanBossRows(menu)
-    local rows = {}
-    local scroll = menu and menu:FindFirstChildWhichIsA("ScrollingFrame", true)
-    if not scroll then return rows end
-    for _, btn in ipairs(scroll:GetChildren()) do
-        if btn:IsA("TextButton") then
-            local name, count
-            for _, desc in ipairs(btn:GetDescendants()) do
-                if desc:IsA("TextLabel") then
-                    local raw = (desc.Text or ""):gsub("<[^>]+>", ""):match("^%s*(.-)%s*$") or ""
-                    local num = raw:match("^(%d+)$")
-                    if num then count = tonumber(num)
-                    elseif raw ~= "" and not name then name = raw end
-                end
-            end
-            if name then rows[normalize(name)] = { name = name, count = count, button = btn } end
+local function hopViaApi(preferredKey, forceRefresh)
+    local data, statusText = fetchHopApiData(forceRefresh == true)
+    if statusText ~= "Online" then
+        return false, statusText
+    end
+    local best = pickBestApiServer(data, preferredKey)
+    if not best then
+        return false, "No matching server available"
+    end
+    markServerVisited(game.JobId)
+    STATE.TeleportFailedMsg = nil
+    STATE.LastTeleportedJobId = best.job_id
+    STATE.LastHopText = string.format("%s (%dp | %ds)", best.category, best.players, math.floor(best.ends_in))
+    local okTp, errTp = pcall(function()
+        TeleportService:TeleportToPlaceInstance(best.place, best.job_id, LocalPlayer)
+    end)
+    if not okTp then
+        STATE.FailedJobs[best.job_id] = os.clock() + 60
+        return false, tostring(errTp or "Teleport failed")
+    end
+    return true, STATE.LastHopText
+end
+
+local function buildApiSummaryLines(data)
+    if type(data) ~= "table" then return "Waiting for API..." end
+    local mySea = getSeaNumber(game.PlaceId)
+    local filterSea = Settings.FilterSameSea ~= false
+    local seen, ordered = {}, {}
+    for _, name in ipairs(BOSS_LIST) do
+        seen[normalize(name)] = true
+        table.insert(ordered, name)
+    end
+    for cat in pairs(data) do
+        local nc = normalize(cat)
+        if not seen[nc] then
+            seen[nc] = true
+            table.insert(ordered, cat)
         end
     end
-    return rows
+    local lines = {}
+    for _, name in ipairs(ordered) do
+        local list = data[name]
+        local cnt, bestEnds = 0, 0
+        if type(list) == "table" then
+            for _, s in ipairs(list) do
+                if type(s) == "table" and ((not filterSea) or getSeaNumber(s.place) == mySea) then
+                    cnt += 1
+                    local e = tonumber(s.ends_in) or 0
+                    if e > bestEnds then bestEnds = e end
+                end
+            end
+        end
+        local dot = Settings.SelectedBosses[name] and "🟢" or "⚪"
+        local suffix = cnt > 0 and string.format("%d (max %ds)", cnt, math.floor(bestEnds)) or "0"
+        table.insert(lines, string.format("%s %s: %s", dot, name, suffix))
+    end
+    return table.concat(lines, "\n")
 end
 
 local function dismissTeleportErrorPrompt(force)
@@ -1516,13 +1623,13 @@ local AutoHopToggle = Tabs.Main:Toggle({
     Callback = function(v) Settings.AutoHop = v; saveSettings() end,
 })
 
-local AutoOpenToggle = Tabs.Main:Toggle({
-    Title = "Auto Open Dynex",
-    Value = Settings.AutoOpenDynex,
-    Callback = function(v) Settings.AutoOpenDynex = v; saveSettings() end,
+Tabs.Main:Button({
+    Title = "Refresh API Now",
+    Callback = function()
+        local data, st = fetchHopApiData(true)
+        setParaText(LiveCountsParagraph, st == "Online" and buildApiSummaryLines(data) or st)
+    end,
 })
-
-Tabs.Main:Button({ Title = "Open Hop Panel", Callback = function() openDynexHopMenu() end })
 Tabs.Main:Button({
     Title = "Copy Server JobId",
     Desc = tostring(game.JobId),
@@ -1617,28 +1724,9 @@ Tabs.Main:Button({
 Tabs.Main:Button({
     Title = "Hop Now",
     Callback = function()
-        local menu = findHopServerMenu()
-        if not menu then
-            openDynexHopMenu()
-            local t0 = os.clock()
-            while STATE.Running and not menu and (os.clock() - t0) < 6 do
-                task.wait(0.25)
-                menu = findHopServerMenu()
-            end
-            if not menu then return end
-        end
-        local rows = scanBossRows(menu)
-        local minC = Settings.RequireMinCount and Settings.MinCount or 0
-        for _, name in ipairs(BOSS_LIST) do
-            if Settings.SelectedBosses[name] then
-                local info = rows[normalize(name)]
-                if info and (not Settings.RequireMinCount or (info.count and info.count >= minC)) then
-                    STATE.LastHopText = string.format("%s (%s)", info.name, tostring(info.count or "?"))
-                    markServerVisited(game.JobId)
-                    activateGuiButton(info.button)
-                    return
-                end
-            end
+        local ok, msg = hopViaApi(nil, true)
+        if not ok then
+            notify("Hop Failed", msg or "No server found", 4)
         end
     end,
 })
@@ -1670,7 +1758,7 @@ Tabs.Main:Dropdown({
     end,
 })
 
-local LiveCountsParagraph = Tabs.Main:Paragraph({ Title = "Live Counts", Desc = "Waiting for Hop Server..." })
+local LiveCountsParagraph = Tabs.Main:Paragraph({ Title = "Live API Servers", Desc = "Waiting for API..." })
 
 -- TAB 2: COMBAT
 local FarmStatusParagraph = Tabs.Combat:Paragraph({ Title = "Combat Status", Desc = "Idle" })
@@ -1886,10 +1974,46 @@ Tabs.V4:Button({
 
 -- TAB 5: SETTINGS
 Tabs.Settings:Input({
-    Title = "Dynex Hop URL / Loadstring",
-    Value = Settings.DynexScriptUrl or DEFAULT_DYNEX_LOADER,
-    Placeholder = "https://... or loadstring(...)",
-    Callback = function(v) Settings.DynexScriptUrl = tostring(v or ""); saveSettings() end,
+    Title = "Hop API Key (HOP_KEY)",
+    Value = Settings.HopKey or "",
+    Placeholder = "Enter HOP_KEY for 163.61.183.164:8080",
+    Callback = function(v)
+        Settings.HopKey = tostring(v or ""):match("^%s*(.-)%s*$")
+        saveSettings()
+        STATE.LastApiFetch = 0
+    end,
+})
+
+Tabs.Settings:Input({
+    Title = "Hop API URL",
+    Value = Settings.HopApiUrl or DEFAULT_HOP_API_URL,
+    Placeholder = DEFAULT_HOP_API_URL,
+    Callback = function(v)
+        local cleaned = tostring(v or ""):match("^%s*(.-)%s*$")
+        Settings.HopApiUrl = cleaned ~= "" and cleaned or DEFAULT_HOP_API_URL
+        saveSettings()
+        STATE.LastApiFetch = 0
+    end,
+})
+
+Tabs.Settings:Toggle({
+    Title = "Filter Same Sea",
+    Value = Settings.FilterSameSea ~= false,
+    Callback = function(v) Settings.FilterSameSea = v; saveSettings() end,
+})
+
+Tabs.Settings:Slider({
+    Title = "Max Players (Skip Full)",
+    Step = 1,
+    Value = { Min = 6, Max = 12, Default = Settings.MaxPlayers or 11 },
+    Callback = function(v) Settings.MaxPlayers = v; saveSettings() end,
+})
+
+Tabs.Settings:Slider({
+    Title = "API Refresh Interval (s)",
+    Step = 1,
+    Value = { Min = 3, Max = 30, Default = Settings.ApiPollInterval or 5 },
+    Callback = function(v) Settings.ApiPollInterval = v; saveSettings() end,
 })
 
 Tabs.Settings:Toggle({
@@ -1917,19 +2041,6 @@ Tabs.Settings:Slider({
     Step = 0.1,
     Value = { Min = 0.5, Max = 10, Default = Settings.AfterBossGoneDelay },
     Callback = function(v) Settings.AfterBossGoneDelay = v; saveSettings() end,
-})
-
-Tabs.Settings:Toggle({
-    Title = "Require Min Server Count",
-    Value = Settings.RequireMinCount,
-    Callback = function(v) Settings.RequireMinCount = v; saveSettings() end,
-})
-
-Tabs.Settings:Slider({
-    Title = "Min Server Count",
-    Step = 1,
-    Value = { Min = 1, Max = 20, Default = Settings.MinCount },
-    Callback = function(v) Settings.MinCount = v; saveSettings() end,
 })
 
 Tabs.Settings:Slider({
@@ -2109,6 +2220,10 @@ end)
 
 local teleportConn = TeleportService.TeleportInitFailed:Connect(function(_, res, err)
     STATE.TeleportFailedMsg = tostring(err or res or "772")
+    if STATE.LastTeleportedJobId then
+        STATE.FailedJobs[STATE.LastTeleportedJobId] = os.clock() + 90
+        STATE.LastTeleportedJobId = nil
+    end
     if Settings.AutoDismissError then task.defer(function() dismissTeleportErrorPrompt(true) end) end
 end)
 
@@ -2470,41 +2585,17 @@ local function handleMirageDespawn(now)
     pcall(clearMirageEsp)
     pcall(setFloat, false)
     markServerVisited(game.JobId)
-    pcall(openDynexHopMenu)
 
     Settings.AutoHop = true
     setToggleVal(AutoHopToggle, true)
     saveSettings()
 
     LeverState.Status = "Mirage despawned • Hopping..."
-    notify("🔄 Mirage Despawned", "Stopped all actions & opened Hop Server.", 5)
+    notify("🔄 Mirage Despawned", "Stopped all actions & hopping via API.", 5)
 
-    local menu = findHopServerMenu()
-    if not menu then
-        local t0 = os.clock()
-        while STATE.Running and not menu and (os.clock() - t0) < 6 do
-            task.wait(0.25)
-            pcall(ensureDynexPanelOpen)
-            menu = findHopServerMenu()
-        end
-    end
-    if menu then
-        local rows = scanBossRows(menu)
-        local minC = Settings.RequireMinCount and Settings.MinCount or 0
-        local targetInfo = rows[normalize("Mirage")]
-        if not (targetInfo and (not Settings.RequireMinCount or (targetInfo.count and targetInfo.count >= minC))) then
-            targetInfo = nil
-            for _, b in ipairs(BOSS_LIST) do
-                if Settings.SelectedBosses[b] then
-                    local info = rows[normalize(b)]
-                    if info and (not Settings.RequireMinCount or (info.count and info.count >= minC)) then targetInfo = info; break end
-                end
-            end
-        end
-        if targetInfo then
-            STATE.LastHopText = string.format("%s (%s)", targetInfo.name, tostring(targetInfo.count or "?"))
-            activateGuiButton(targetInfo.button)
-        end
+    local ok, msg = hopViaApi("Mirage Island", true)
+    if not ok then
+        hopViaApi(nil, false)
     end
 end
 
@@ -2770,7 +2861,6 @@ task.spawn(function()
         end
 
         local pauseHop = hold or waitGone or (Settings.StopWhenBossFound and waitInit)
-        local menu = findHopServerMenu()
         local now = os.clock()
 
         if (now - (STATE.LastPruneTime or 0)) >= 30 then
@@ -2781,82 +2871,67 @@ task.spawn(function()
             end
         end
 
-        if (Settings.AutoHop or (Settings.AutoPullLever and Settings.SelectedBosses["Mirage"])) and not pauseHop then
-            if not menu and Settings.AutoOpenDynex and (now - STATE.LastOpenAttempt) >= (Settings.OpenRetryCooldown or 8.0) then
-                STATE.LastOpenAttempt = now
-                pcall(openDynexHopMenu)
-            elseif menu then
-                local panel = menu:FindFirstChildOfClass("Frame")
-                if panel and not panel.Visible and (now - STATE.LastPanelOpenTry) >= 4.0 then
-                    STATE.LastPanelOpenTry = now
-                    pcall(ensureDynexPanelOpen)
+        local data, apiStatus = fetchHopApiData(false)
+        setParaText(LiveCountsParagraph, apiStatus == "Online" and buildApiSummaryLines(data) or apiStatus)
+
+        local totalSel = 0
+        if apiStatus == "Online" and type(data) == "table" then
+            local mySea = getSeaNumber(game.PlaceId)
+            local filterSea = Settings.FilterSameSea ~= false
+            for cat, list in pairs(data) do
+                if type(list) == "table" and Settings.SelectedBosses[cat] then
+                    for _, s in ipairs(list) do
+                        if type(s) == "table" and ((not filterSea) or getSeaNumber(s.place) == mySea) then
+                            totalSel += 1
+                        end
+                    end
                 end
             end
         end
 
-        if menu then
-            local rows = scanBossRows(menu)
-            local lines, totalSel = {}, 0
-            for _, name in ipairs(BOSS_LIST) do
-                local info = rows[normalize(name)]
-                if Settings.SelectedBosses[name] and info and info.count then totalSel += info.count end
-                table.insert(lines, string.format("%s %s: %s", Settings.SelectedBosses[name] and "🟢" or "⚪", name, info and info.count ~= nil and tostring(info.count) or "-"))
-            end
-            setParaText(LiveCountsParagraph, table.concat(lines, "\n"))
+        local statusBase = string.format("API: %s\nErrors closed: %d | Last: %s", apiStatus, STATE.DismissCount, STATE.LastHopText)
 
-            local statusBase = string.format("Panel: %s\nErrors closed: %d | Last: %s", menu.Enabled and "Open" or "Hidden", STATE.DismissCount, STATE.LastHopText)
-
-            if STATE.InOldServer and not hold then
-                if not STATE.OldServerRefCount then STATE.OldServerRefCount = totalSel end
-                local waitSecs = Settings.OldServerWaitSeconds or 25
-                local elapsed = now - STATE.OldServerSince
-                local prevRef = STATE.OldServerRefCount or 0
-                if totalSel > prevRef or elapsed >= waitSecs then
-                    STATE.InOldServer, STATE.OldServerRefCount, STATE.OldServerNotified = false, nil, false
-                    if totalSel > prevRef then
-                        notify("New Server Available", "Resuming Auto Hop.", 3)
-                    end
-                else
-                    if not STATE.OldServerNotified then
-                        STATE.OldServerNotified = true
-                        notify("Old Server Detected", string.format("Pausing %ds for a new server.", waitSecs), 4)
-                    end
-                    setParaText(StatusParagraph, statusBase .. string.format("\nOld server • Waiting %.0fs", waitSecs - elapsed))
+        if STATE.InOldServer and not hold then
+            if not STATE.OldServerRefCount then STATE.OldServerRefCount = totalSel end
+            local waitSecs = Settings.OldServerWaitSeconds or 25
+            local elapsed = now - STATE.OldServerSince
+            local prevRef = STATE.OldServerRefCount or 0
+            if totalSel > prevRef or elapsed >= waitSecs then
+                STATE.InOldServer, STATE.OldServerRefCount, STATE.OldServerNotified = false, nil, false
+                if totalSel > prevRef then
+                    notify("New Server Available", "Resuming Auto Hop.", 3)
                 end
-            end
-
-            if hold then
-                STATE.InOldServer = false
-                setParaText(StatusParagraph, statusBase .. "\nHolding: " .. table.concat(matched, ", "))
-            elseif waitGone then
-                setParaText(StatusParagraph, statusBase .. string.format("\nTarget gone • Waiting %.1fs", math.max(0, (Settings.AfterBossGoneDelay or 2) - (os.clock() - STATE.BossGoneAt))))
-            elseif Settings.StopWhenBossFound and waitInit then
-                setParaText(StatusParagraph, statusBase .. string.format("\nChecking server (%.1fs)...", math.max(0, (Settings.InitialCheckDelay or 3) - (os.clock() - STATE.StartTime))))
-            elseif STATE.InOldServer then
-                -- Waiting for new server
-            elseif Settings.AutoHop then
-                local anySel, hopped = false, false
-                local minC = Settings.RequireMinCount and Settings.MinCount or 0
-                for _, name in ipairs(BOSS_LIST) do
-                    if Settings.SelectedBosses[name] then
-                        anySel = true
-                        local info = rows[normalize(name)]
-                        if info and (not Settings.RequireMinCount or (info.count and info.count >= minC)) then
-                            markServerVisited(game.JobId)
-                            STATE.TeleportFailedMsg = nil
-                            STATE.LastHopText = string.format("%s (%s)", info.name, tostring(info.count or "?"))
-                            setParaText(StatusParagraph, statusBase .. "\nHopping: " .. STATE.LastHopText)
-                            activateGuiButton(info.button)
-                            hopped = true
-                            break
-                        end
-                    end
+            else
+                if not STATE.OldServerNotified then
+                    STATE.OldServerNotified = true
+                    notify("Old Server Detected", string.format("Pausing %ds for a new server.", waitSecs), 4)
                 end
-                if not anySel then
-                    setParaText(StatusParagraph, statusBase .. "\nNo target selected")
-                elseif not hopped then
-                    setParaText(StatusParagraph, statusBase .. "\nWaiting for target (> 0)...")
+                setParaText(StatusParagraph, statusBase .. string.format("\nOld server • Waiting %.0fs", waitSecs - elapsed))
+            end
+        end
+
+        if hold then
+            STATE.InOldServer = false
+            setParaText(StatusParagraph, statusBase .. "\nHolding: " .. table.concat(matched, ", "))
+        elseif waitGone then
+            setParaText(StatusParagraph, statusBase .. string.format("\nTarget gone • Waiting %.1fs", math.max(0, (Settings.AfterBossGoneDelay or 2) - (os.clock() - STATE.BossGoneAt))))
+        elseif Settings.StopWhenBossFound and waitInit then
+            setParaText(StatusParagraph, statusBase .. string.format("\nChecking server (%.1fs)...", math.max(0, (Settings.InitialCheckDelay or 3) - (os.clock() - STATE.StartTime))))
+        elseif STATE.InOldServer then
+            -- Waiting for new server
+        elseif Settings.AutoHop then
+            local anySel = false
+            for _, v in pairs(Settings.SelectedBosses or {}) do if v then anySel = true; break end end
+            if not anySel then
+                setParaText(StatusParagraph, statusBase .. "\nNo target selected")
+            elseif apiStatus ~= "Online" then
+                setParaText(StatusParagraph, statusBase .. "\nWaiting for API...")
+            else
+                local hopped, hopMsg = hopViaApi(nil, false)
+                if not hopped then
+                    setParaText(StatusParagraph, statusBase .. "\n" .. tostring(hopMsg))
                 else
+                    setParaText(StatusParagraph, statusBase .. "\nHopping: " .. tostring(hopMsg))
                     local waited, cd, fcd = 0, Settings.ClickCooldown or 3.5, Settings.FullServerCooldown or 2.0
                     while STATE.Running and Settings.AutoHop and waited < cd do
                         if STATE.TeleportFailedMsg then
@@ -2868,12 +2943,9 @@ task.spawn(function()
                         task.wait(0.2); waited += 0.2
                     end
                 end
-            else
-                setParaText(StatusParagraph, statusBase .. "\nAuto Hop: Off")
             end
         else
-            setParaText(LiveCountsParagraph, "Waiting for Hop Server panel...")
-            setParaText(StatusParagraph, string.format("Panel: Not found\nErrors closed: %d", STATE.DismissCount))
+            setParaText(StatusParagraph, statusBase .. "\nAuto Hop: Off")
         end
 
         task.wait(Settings.ScanInterval or 0.5)
